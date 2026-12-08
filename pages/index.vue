@@ -14,7 +14,9 @@ const sellDialogOpen = ref(false)
 const sellSubmitted = ref(false)
 const sellForm = reactive({ name: '', email: '', phone: '', city: '', propertyType: 'house', details: '' })
 const accountDialogOpen = ref(false)
+const listingAccountPending = ref(false)
 const accountMode = ref<'login' | 'register'>('login')
+const accountRole = ref<'customer' | 'agent' | 'admin'>('customer')
 const accountForm = reactive({ name: '', email: '', password: '', confirmPassword: '' })
 const accountStatus = ref('')
 const accountStatusKind = ref<'info' | 'error'>('info')
@@ -122,11 +124,19 @@ function toggleFavoritesView() {
 
 function showSellDialog() {
   sellSubmitted.value = false
-  sellDialogOpen.value = true
+  sellForm.name = ''
+  sellForm.email = ''
+  sellForm.phone = ''
+  sellForm.city = ''
+  sellForm.propertyType = 'house'
+  sellForm.details = ''
+  showAccountDialog('login', true)
 }
 
-function showAccountDialog(mode: 'login' | 'register' = 'login') {
+function showAccountDialog(mode: 'login' | 'register' = 'login', forListing = false) {
+  listingAccountPending.value = forListing
   accountMode.value = mode
+  accountRole.value = 'customer'
   accountForm.name = ''
   accountForm.email = ''
   accountForm.password = ''
@@ -135,16 +145,37 @@ function showAccountDialog(mode: 'login' | 'register' = 'login') {
   accountDialogOpen.value = true
 }
 
-function submitAccount() {
+function closeAccountDialog() {
+  accountDialogOpen.value = false
+  listingAccountPending.value = false
+}
+
+async function submitAccount() {
   accountStatusKind.value = 'info'
   if (accountMode.value === 'register' && accountForm.password !== accountForm.confirmPassword) {
     accountStatusKind.value = 'error'
     accountStatus.value = 'Passwords do not match.'
     return
   }
-  accountStatus.value = accountMode.value === 'login'
-    ? 'Demo only: sign-in is not connected.'
-    : 'Demo only: account creation is not connected.'
+  if (listingAccountPending.value) {
+    if (accountMode.value === 'register') sellForm.name = accountForm.name.trim()
+    sellForm.email = accountForm.email.trim()
+    closeAccountDialog()
+    sellDialogOpen.value = true
+    return
+  }
+  if (accountMode.value === 'register') {
+    accountStatus.value = 'Demo only: account creation is not connected. Professionals can apply through the agent application form.'
+    return
+  }
+
+  const destinations = {
+    customer: '/customer',
+    agent: '/agent',
+    admin: '/dashboard'
+  } as const
+  accountDialogOpen.value = false
+  await navigateTo(destinations[accountRole.value])
 }
 
 function submitSellRequest() {
@@ -160,7 +191,7 @@ function handleKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     selected.value = null
     inquiryProperty.value = null
-    accountDialogOpen.value = false
+    closeAccountDialog()
   }
 }
 
@@ -187,7 +218,7 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
         <span class="brand-name">KayaHomes<small>REAL ESTATE</small></span>
       </a>
       <nav class="nav-links">
-        <a href="#properties" @click.prevent="showListView">Properties</a><a href="#properties" @click.prevent="showMapView">Map</a><a href="#mortgage">Mortgage</a><a href="#agents">Agents</a><a href="/portal">Portals</a>
+        <a href="#properties" @click.prevent="showListView">Properties</a><a href="#properties" @click.prevent="showMapView">Map</a><a href="#mortgage">Mortgage</a><a href="#agents">Agents</a><a href="/portal">Become an Agent</a>
       </nav>
       <div class="topbar-actions">
         <button class="account-trigger" @click="showAccountDialog()">Log in</button>
@@ -278,11 +309,12 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
 
     <footer class="footer"><a class="brand footer-brand" href="#"><span class="brand-mark">KH</span><span class="brand-name">KayaHomes<small>REAL ESTATE</small></span></a><p>Find a place where life happens.</p><div>© 2026 KayaHomes Real Estate · Frontend demo</div></footer>
 
-    <div v-if="accountDialogOpen" class="modal-backdrop" @click.self="accountDialogOpen = false">
+    <div v-if="accountDialogOpen" class="modal-backdrop" @click.self="closeAccountDialog">
       <section class="inquiry-modal account-modal" role="dialog" aria-modal="true" aria-labelledby="account-title">
-        <button class="modal-close" aria-label="Close account dialog" @click="accountDialogOpen = false">×</button>
-        <div class="eyebrow"><span></span> KAYAHOMES ACCOUNT</div>
-        <h2 id="account-title">{{ accountMode === 'login' ? 'Welcome back.' : 'Create an account.' }}</h2>
+        <button class="modal-close" aria-label="Close account dialog" @click="closeAccountDialog">×</button>
+        <div class="eyebrow"><span></span> {{ listingAccountPending ? 'ACCOUNT REQUIRED TO LIST' : 'KAYAHOMES ACCOUNT' }}</div>
+        <h2 id="account-title">{{ listingAccountPending ? (accountMode === 'login' ? 'Log in to continue.' : 'Create an account to continue.') : (accountMode === 'login' ? 'Welcome back.' : 'Create an account.') }}</h2>
+        <p v-if="listingAccountPending" class="form-intro">Sign in or register before sharing your property details with the listing network.</p>
         <div class="account-tabs" role="tablist" aria-label="Choose login or registration">
           <button type="button" role="tab" :aria-selected="accountMode === 'login'" :class="{ active: accountMode === 'login' }" @click="accountMode = 'login'; accountStatus = ''">Log in</button>
           <button type="button" role="tab" :aria-selected="accountMode === 'register'" :class="{ active: accountMode === 'register' }" @click="accountMode = 'register'; accountStatus = ''">Register</button>
@@ -291,6 +323,14 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
           <template v-if="accountMode === 'register'">
             <label for="account-name">Full name</label>
             <input id="account-name" v-model="accountForm.name" required autocomplete="name" placeholder="Your full name">
+          </template>
+          <template v-else>
+            <label for="account-role">Continue as</label>
+            <select id="account-role" v-model="accountRole">
+              <option value="customer">Customer</option>
+              <option value="agent">Agent</option>
+              <option value="admin">Admin</option>
+            </select>
           </template>
           <label for="account-email">Email address</label>
           <input id="account-email" v-model="accountForm.email" required type="email" autocomplete="email" placeholder="you@example.com">
@@ -303,7 +343,7 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
           <p v-if="accountStatus" class="account-status" :class="{ error: accountStatusKind === 'error' }" role="status">{{ accountStatus }}</p>
           <button class="btn-primary full-btn" type="submit">{{ accountMode === 'login' ? 'Log in' : 'Create account' }} <span>↗</span></button>
         </form>
-        <small class="account-note">Demo interface only. No credentials are stored or verified.</small>
+        <small class="account-note">{{ listingAccountPending ? 'Demo only: credentials are not verified and no account is created.' : 'Demo interface only. Credentials are not verified.' }} <NuxtLink to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
       </section>
     </div>
 

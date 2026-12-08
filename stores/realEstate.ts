@@ -31,7 +31,55 @@ type ProfessionalProfile = { id: number; user_id: number; license_number: string
 type PropertyImage = { id: number; property_id: number; image_url: string; display_order: number; created_at: string }
 type Favorite = { user_id: number; property_id: number; created_at: string }
 type Inquiry = { id: number; property_id: number; user_id: number; professional_id: number; message: string; inquiry_status: 'new' | 'contacted' | 'closed'; created_at: string; updated_at: string }
+export type ViewingAppointmentStatus = 'pending' | 'confirmed' | 'reschedule_requested' | 'cancelled'
+export type ViewingAppointment = {
+  id: number
+  property_id: number
+  name: string
+  email: string
+  phone: string
+  preferred_date: string
+  preferred_time: string
+  note: string
+  status: ViewingAppointmentStatus
+  agent_note: string
+  created_at: string
+  updated_at: string
+}
+type ViewingAppointmentPayload = Omit<ViewingAppointment, 'id' | 'status' | 'agent_note' | 'created_at' | 'updated_at'>
 export type PropertySize = 'all' | 'small' | 'medium' | 'large'
+
+export type AgentApplicationDocumentKey = 'government_id' | 'prc_id' | 'license_certificate' | 'accreditation_certificate' | 'seminar_certificate'
+
+export type AgentApplicationDocument = {
+  name: string
+  type: string
+  size: number
+}
+
+export type AgentApplication = {
+  id: number
+  applicant_type: 'broker' | 'salesperson'
+  full_name: string
+  email: string
+  phone: string
+  agency_name: string
+  prc_license_number: string
+  prc_id_expiry: string
+  accreditation_number: string
+  supervising_broker_name: string
+  government_id: AgentApplicationDocument | null
+  prc_id: AgentApplicationDocument | null
+  license_certificate: AgentApplicationDocument | null
+  accreditation_certificate: AgentApplicationDocument | null
+  seminar_certificate: AgentApplicationDocument | null
+  status: 'pending' | 'approved' | 'rejected' | 'needs_revision'
+  reason: string
+  created_at: string
+  updated_at: string
+}
+
+type AgentApplicationPayload = Omit<AgentApplication, 'id' | 'status' | 'reason' | 'created_at' | 'updated_at'>
 
 const demoTimestamp = '2026-10-01T09:00:00.000Z'
 
@@ -80,12 +128,14 @@ export const useRealEstateStore = defineStore('realEstate', {
     favorites: [] as Favorite[],
     onlyFavorites: false,
     inquiries: [] as Inquiry[],
+    viewingAppointments: [] as ViewingAppointment[],
     search: '',
     typeFilter: 'all',
     listingFilter: 'all',
     sizeFilter: 'all' as PropertySize,
     cityFilter: 'all',
-    agencyFilter: 'all'
+    agencyFilter: 'all',
+    agentApplications: [] as AgentApplication[]
   }),
   getters: {
     availableProperties: (state) => state.properties.filter(property => property.listing_status === 'available'),
@@ -120,6 +170,91 @@ export const useRealEstateStore = defineStore('realEstate', {
     isFavorite: (state) => (propertyId: number) => state.favorites.some(favorite => favorite.user_id === 4 && favorite.property_id === propertyId)
   },
   actions: {
+    requestViewingAppointment(payload: ViewingAppointmentPayload) {
+      if (!this.properties.some(property => property.id === payload.property_id)) return null
+      const now = new Date().toISOString()
+      const appointment: ViewingAppointment = {
+        id: Math.max(0, ...this.viewingAppointments.map(item => item.id)) + 1,
+        ...payload,
+        name: payload.name.trim(),
+        email: payload.email.trim().toLowerCase(),
+        phone: payload.phone.trim(),
+        note: payload.note.trim(),
+        status: 'pending',
+        agent_note: '',
+        created_at: now,
+        updated_at: now
+      }
+      this.viewingAppointments.unshift(appointment)
+      this.persistViewingAppointments()
+      return appointment.id
+    },
+    updateViewingAppointment(appointmentId: number, status: ViewingAppointmentStatus, agentNote = '') {
+      const appointment = this.viewingAppointments.find(item => item.id === appointmentId)
+      if (!appointment) return false
+      appointment.status = status
+      appointment.agent_note = agentNote.trim()
+      appointment.updated_at = new Date().toISOString()
+      this.persistViewingAppointments()
+      return true
+    },
+    persistViewingAppointments() {
+      if (import.meta.client) {
+        localStorage.setItem('kayahomes-viewing-appointments', JSON.stringify(this.viewingAppointments))
+      }
+    },
+    persistAgentApplications() {
+      if (import.meta.client) {
+        localStorage.setItem('kayahomes-agent-applications', JSON.stringify(this.agentApplications))
+      }
+    },
+    loadPersistedData() {
+      if (!import.meta.client) return
+      try {
+        const saved = localStorage.getItem('kayahomes-agent-applications')
+        if (saved) this.agentApplications = JSON.parse(saved) as AgentApplication[]
+      } catch {
+        this.agentApplications = []
+      }
+      try {
+        const savedAppointments = localStorage.getItem('kayahomes-viewing-appointments')
+        if (savedAppointments) this.viewingAppointments = JSON.parse(savedAppointments) as ViewingAppointment[]
+      } catch {
+        this.viewingAppointments = []
+      }
+    },
+    submitAgentApplication(payload: AgentApplicationPayload) {
+      const now = new Date().toISOString()
+      this.agentApplications.unshift({
+        id: Math.max(0, ...this.agentApplications.map(application => application.id)) + 1,
+        ...payload,
+        status: 'pending',
+        reason: '',
+        created_at: now,
+        updated_at: now
+      })
+      this.persistAgentApplications()
+    },
+    resubmitAgentApplication(applicationId: number, payload: AgentApplicationPayload) {
+      const application = this.agentApplications.find(item => item.id === applicationId)
+      if (!application || application.status !== 'needs_revision') return false
+      Object.assign(application, payload, {
+        status: 'pending',
+        reason: '',
+        updated_at: new Date().toISOString()
+      })
+      this.persistAgentApplications()
+      return true
+    },
+    reviewAgentApplication(applicationId: number, status: 'approved' | 'rejected' | 'needs_revision', reason = '') {
+      const application = this.agentApplications.find(item => item.id === applicationId)
+      if (!application) return false
+      application.status = status
+      application.reason = reason
+      application.updated_at = new Date().toISOString()
+      this.persistAgentApplications()
+      return true
+    },
     toggleFavorite(propertyId: number) {
       const existing = this.favorites.find(favorite => favorite.user_id === 4 && favorite.property_id === propertyId)
       this.favorites = existing

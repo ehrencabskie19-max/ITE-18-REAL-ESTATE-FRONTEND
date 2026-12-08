@@ -44,6 +44,13 @@ body,body .app-shell *{font-family:var(--font-simple)}
 .agent-empty{padding:24px 0;color:var(--muted)}
 .sell-modal form{display:grid;gap:8px}
 .sell-modal textarea{resize:vertical}
+.viewing-modal form{display:grid;gap:8px}
+.viewing-time-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.viewing-time-fields label{display:grid;gap:7px;color:var(--ink);font-size:11px;font-weight:700}
+.viewing-time-fields input{width:100%;padding:12px;border:1px solid #dedfd7;background:#fff;font-size:12px;outline-color:var(--green)}
+.viewing-modal form label{display:grid;gap:7px;margin:7px 0;color:var(--ink);font-size:11px;font-weight:700}
+.viewing-modal form input,.viewing-modal form textarea{width:100%;padding:12px;border:1px solid #dedfd7;background:#fff;font-size:12px;outline-color:var(--green)}
+.viewing-modal form textarea{resize:vertical}
 .favorites-float.is-active{background:var(--gold)}
 .map-loading{display:grid;place-items:center;height:400px;color:var(--muted)}
 
@@ -62,12 +69,13 @@ body,body .app-shell *{font-family:var(--font-simple);font-style:normal}
 .account-tabs button.active{background:var(--green);color:#fff}
 .account-modal form{display:grid;gap:7px}
 .account-modal form label{display:grid;gap:7px;margin:7px 0;color:var(--ink);font-size:11px;font-weight:700}
-.account-modal form input{width:100%;padding:12px;border:1px solid #dedfd7;background:#fff;font-size:12px;outline-color:var(--green)}
+.account-modal form input,.account-modal form select{width:100%;padding:12px;border:1px solid #dedfd7;background:#fff;font-size:12px;outline-color:var(--green)}
 .account-modal .account-status{padding:10px;background:#edf8ef;color:#246c36;font-size:11px}
 .account-modal .account-status.error{background:#fff0f0;color:#a72b2b}
 .account-note{display:block;margin-top:16px;color:var(--muted);font-size:10px;line-height:1.6}
 @media(max-width:680px){.topbar-actions{gap:6px}.account-trigger{padding:10px;font-size:10px}}
 @media(max-width:420px){.topbar{padding:0 3%}.brand{gap:7px}.brand-name{font-size:9px}.brand-name small{font-size:7px;letter-spacing:2px}.account-trigger{padding:8px 7px}.topbar-actions .nav-cta{padding:9px 7px}}
+body{zoom:1.1}
 .nav-cta,.hero-actions .btn-primary{border-radius:10px}
 .card-image{box-shadow:0 8px 20px rgba(32,42,39,.16)}
 .hero-copy>p{color:var(--ink);font-size:16px}
@@ -75,4 +83,10 @@ body,body .app-shell *{font-family:var(--font-simple);font-style:normal}
 .section-heading p,.mortgage-intro p,.mortgage-intro small,.about-copy>p,.agent-search,.agent-search input,.agent-search input::placeholder{color:#000}
 .agent-search,.agent-search input::placeholder{color:var(--muted)}
 .app-shell{overflow:clip}.topbar{position:sticky;top:0;z-index:15}
+.topbar{min-height:84px;gap:20px}
+.nav-links{align-items:center;gap:clamp(16px,2vw,30px);font-size:15px}
+.nav-links a{padding:10px 0;white-space:nowrap}
+.topbar-actions .account-trigger,.topbar-actions .nav-cta{padding:13px 15px;font-size:14px;white-space:nowrap}
+@media(max-width:1000px){.topbar{gap:12px}.nav-links{gap:14px;font-size:14px}.topbar-actions{gap:7px}}
+@media(max-width:680px){.topbar{height:auto;min-height:72px;flex-wrap:wrap;row-gap:8px;padding:10px 5%}.nav-links{display:flex;order:3;flex:0 0 100%;width:100%;gap:18px;overflow-x:auto;padding:4px 0 8px;scrollbar-width:thin}.topbar-actions{margin-left:auto;gap:7px}.topbar-actions .account-trigger,.topbar-actions .nav-cta{padding:10px 11px;font-size:12px}.brand-name{font-size:12px}.brand-name small{font-size:9px}}
 
