@@ -8,7 +8,7 @@ A responsive Nuxt 3 + Vue 3 frontend concept based on the supplied HomeQuest ERD
 - Agent workspace at `/agent`
 - Admin dashboard at `/dashboard`
 - Demo role selection at login routes customers to `/customer`, agents to `/agent`, and admins to `/dashboard`
-- Become an Agent application and status lookup at `/portal`
+- Become an Agent application at `/portal`
 - Homepage and property collection
 - Search by keyword, city, address, and property type
 - Filter by sale/rent and property category
@@ -26,6 +26,11 @@ A responsive Nuxt 3 + Vue 3 frontend concept based on the supplied HomeQuest ERD
 4. Run `npm install`
 5. Run `npm run dev`
 6. Open the local URL shown in the terminal (usually `http://localhost:3000`).
+
+## KayaHomes API
+1. Copy `.env.example` to `.env` and set `NUXT_PUBLIC_API_BASE` to the API base URL.
+2. Ask the API administrator to allow the frontend origin (for local development, `http://localhost:3000`) in CORS.
+3. Open `/portal` to register a professional, verify the email code, then upload the supported Government ID and PRC ID files.
 
 ## Notes
 - This is a frontend prototype. Property listings, agents, favorites, and inquiries use sample/in-memory data.
