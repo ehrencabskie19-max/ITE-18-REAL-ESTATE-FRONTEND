@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRealEstateStore, type ViewingAppointment, type ViewingAppointmentStatus } from '../stores/realEstate'
+import { apiErrorMessage, useKayaHomesApi } from '../utils/kayaHomesApi'
 
 useHead({ title: 'Agent workspace | KayaHomes' })
 
 const store = useRealEstateStore()
+const api = useKayaHomesApi()
+const liveStatus = ref('')
 const selectedProfileId = ref(1)
 const selectedProfile = computed(() => store.professionalProfiles.find(profile => profile.id === selectedProfileId.value))
 const assignedProperties = computed(() => store.properties.filter(property => property.professional_id === selectedProfileId.value))
@@ -37,18 +40,98 @@ function formatPrice(price: number) {
   }).format(price)
 }
 
-function saveAppointment(appointment: ViewingAppointment) {
-  store.updateViewingAppointment(appointment.id, appointment.status, appointment.agent_note)
+async function saveAppointment(appointment: ViewingAppointment) {
+  try {
+    if (appointment.status === 'confirmed') await api.updateViewing(appointment.id, 'confirm')
+    else if (appointment.status === 'cancelled') await api.updateViewing(appointment.id, 'cancel')
+    else if (appointment.status === 'reschedule_requested') await api.updateViewing(appointment.id, 'decline')
+    else store.updateViewingAppointment(appointment.id, appointment.status, appointment.agent_note)
+  } catch (error) {
+    liveStatus.value = apiErrorMessage(error)
+  }
 }
 
-function setAppointmentStatus(appointment: ViewingAppointment, event: Event) {
+async function setAppointmentStatus(appointment: ViewingAppointment, event: Event) {
   const status = (event.target as HTMLSelectElement).value as ViewingAppointmentStatus
   appointment.status = status
-  saveAppointment(appointment)
+  await saveAppointment(appointment)
 }
 
-onMounted(() => {
-  store.loadPersistedData()
+onMounted(async () => {
+  try {
+    await store.loadPublicData()
+    const [properties, inquiries, viewings] = await Promise.all([
+      api.getMineProperties({ limit: 100 }),
+      api.getReceivedInquiries({ limit: 100 }),
+      api.getReceivedViewings({ limit: 100 })
+    ])
+
+    const backendProperties = properties.data
+    if (backendProperties.length) {
+      store.properties = backendProperties.map(item => ({
+        id: item.id,
+        professional_id: item.professional.id,
+        tenant_id: null,
+        barangay_id: item.barangay.id,
+        title: item.title,
+        description: item.description,
+        listing_type: item.typeAndStatus.listingType.code.toLowerCase() as 'sale' | 'rent',
+        property_type: item.propertyType.code.toLowerCase() as 'house' | 'condo' | 'apartment' | 'lot',
+        price: Number(item.price),
+        floor_area: Number(item.floorArea || 0),
+        lot_area: Number(item.lotArea || 0),
+        bedrooms: item.bedrooms || 0,
+        bathrooms: item.bathrooms || 0,
+        address_line: item.addressLine || item.barangay.name,
+        latitude: item.latitude === null ? null : Number(item.latitude),
+        longitude: item.longitude === null ? null : Number(item.longitude),
+        listing_status: 'available',
+        created_at: item.createdAt,
+        updated_at: item.updatedAt
+      }))
+    }
+
+    const inquiryData = (inquiries as { data: Array<Record<string, any>> }).data
+    store.inquiries = inquiryData.map(inquiry => ({
+      id: inquiry.id,
+      property_id: inquiry.property.id,
+      user_id: inquiry.user.id,
+      professional_id: selectedProfileId.value,
+      message: inquiry.message,
+      inquiry_status: String(inquiry.inquiryStatus).toLowerCase() === 'new' ? 'new' : String(inquiry.inquiryStatus).toLowerCase() === 'responded' ? 'contacted' : 'closed',
+      created_at: inquiry.createdAt,
+      updated_at: inquiry.updatedAt
+    }))
+
+    const viewingData = (viewings as { data: Array<Record<string, any>> }).data
+    store.viewingAppointments = viewingData.map(viewing => {
+      const date = new Date(viewing.scheduledAt)
+      const statusMap: Record<string, ViewingAppointmentStatus> = {
+        REQUESTED: 'pending',
+        CONFIRMED: 'confirmed',
+        DECLINED: 'reschedule_requested',
+        CANCELLED: 'cancelled',
+        COMPLETED: 'confirmed',
+        NO_SHOW: 'cancelled'
+      }
+      return {
+        id: viewing.id,
+        property_id: viewing.property.id,
+        name: viewing.consumer.fullName,
+        email: '',
+        phone: viewing.consumer.phone || '',
+        preferred_date: date.toISOString().slice(0, 10),
+        preferred_time: date.toISOString().slice(11, 16),
+        note: viewing.consumerNote || '',
+        status: statusMap[String(viewing.status)] || 'pending',
+        agent_note: viewing.cancellationReason || '',
+        created_at: viewing.createdAt,
+        updated_at: viewing.cancelledAt || viewing.confirmedAt || viewing.createdAt
+      }
+    })
+  } catch (error) {
+    liveStatus.value = apiErrorMessage(error)
+  }
 })
 </script>
 
@@ -61,6 +144,7 @@ onMounted(() => {
       </NuxtLink>
       <nav><NuxtLink to="/">Marketplace</NuxtLink><a href="#appointments">Viewing appointments</a><NuxtLink class="logout-link" to="/">Log out</NuxtLink></nav>
     </header>
+    <p v-if="liveStatus" class="empty-state" role="status">{{ liveStatus }}</p>
 
     <main class="agent-main">
       <section class="welcome">

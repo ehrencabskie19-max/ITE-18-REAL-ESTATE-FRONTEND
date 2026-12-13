@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRealEstateStore, type Property } from '../stores/realEstate'
+import { apiErrorMessage, useKayaHomesApi } from '../utils/kayaHomesApi'
 
 const store = useRealEstateStore()
 const selected = ref<Property | null>(null)
@@ -20,6 +21,9 @@ const accountRole = ref<'customer' | 'agent' | 'admin'>('customer')
 const accountForm = reactive({ name: '', email: '', password: '', confirmPassword: '' })
 const accountStatus = ref('')
 const accountStatusKind = ref<'info' | 'error'>('info')
+const publicLoadError = ref('')
+const api = useKayaHomesApi()
+const accountCode = ref('')
 const mortgage = reactive({ price: 4850000, downPaymentPercent: 20, annualRate: 7, termYears: 20 })
 const mortgageLoan = computed(() => Math.max(0, mortgage.price * (1 - mortgage.downPaymentPercent / 100)))
 const mortgagePayment = computed(() => {
@@ -83,7 +87,7 @@ function openInquiry(p: Property | null) {
   success.value = ''
 }
 
-function submitInquiry() {
+async function submitInquiry() {
   error.value = ''
   success.value = ''
   if (!inquiryProperty.value) return
@@ -99,14 +103,13 @@ function submitInquiry() {
     error.value = 'Please enter a valid contact number.'
     return
   }
-  store.submitInquiry({
-    property_id: inquiryProperty.value.id,
-    name: form.name.trim(),
-    email: form.email.trim(),
-    phone: form.phone.trim(),
-    message: form.message.trim()
-  })
-  success.value = 'Your inquiry has been recorded in this demo.'
+  try {
+    await api.createInquiry(inquiryProperty.value.id, form.message.trim())
+    success.value = 'Your inquiry was sent to the agent.'
+  } catch (error) {
+    error.value = apiErrorMessage(error)
+    return
+  }
   form.name = ''
   form.email = ''
   form.phone = ''
@@ -120,6 +123,16 @@ const clearFilters = () => {
 function toggleFavoritesView() {
   store.toggleFavoritesOnly()
   scrollToProperties()
+}
+
+async function toggleBackendFavorite(propertyId: number) {
+  try {
+    if (store.isFavorite(propertyId)) await api.removeFavorite(propertyId)
+    else await api.addFavorite(propertyId)
+    store.toggleFavorite(propertyId)
+  } catch (error) {
+    publicLoadError.value = apiErrorMessage(error)
+  }
 }
 
 function showSellDialog() {
@@ -152,6 +165,7 @@ function closeAccountDialog() {
 
 async function submitAccount() {
   accountStatusKind.value = 'info'
+  accountStatus.value = ''
   if (accountMode.value === 'register' && accountForm.password !== accountForm.confirmPassword) {
     accountStatusKind.value = 'error'
     accountStatus.value = 'Passwords do not match.'
@@ -165,17 +179,50 @@ async function submitAccount() {
     return
   }
   if (accountMode.value === 'register') {
-    accountStatus.value = 'Demo only: account creation is not connected. Professionals can apply through the agent application form.'
+    if (accountRole.value !== 'customer') {
+      accountStatusKind.value = 'error'
+      accountStatus.value = 'Use the Agent application page to create a professional account.'
+      return
+    }
+    try {
+      await api.registerConsumer({
+        fullName: accountForm.name.trim(),
+        email: accountForm.email.trim(),
+        password: accountForm.password
+      })
+      accountStatusKind.value = 'info'
+      accountStatus.value = 'Account created. Check your email for the verification code, then log in.'
+      accountMode.value = 'login'
+    } catch (error) {
+      accountStatusKind.value = 'error'
+      accountStatus.value = apiErrorMessage(error)
+    }
     return
   }
 
-  const destinations = {
-    customer: '/customer',
-    agent: '/agent',
-    admin: '/dashboard'
-  } as const
-  accountDialogOpen.value = false
-  await navigateTo(destinations[accountRole.value])
+  try {
+    const response = await api.login(accountForm.email.trim(), accountForm.password)
+    if (response.requiresTwoFactor || response.twoFactorToken) {
+      if (!accountCode.value.trim()) {
+        accountStatus.value = 'Enter the 6-digit admin authenticator code.'
+        accountStatusKind.value = 'error'
+        return
+      }
+      await api.verifyTwoFactor(accountCode.value.trim())
+    }
+
+    const role = response.user?.role || (accountRole.value === 'agent' ? 'PROFESSIONAL' : accountRole.value === 'admin' ? 'ADMIN' : 'CONSUMER')
+    const destinations = {
+      CONSUMER: '/customer',
+      PROFESSIONAL: '/agent',
+      ADMIN: '/dashboard'
+    } as const
+    accountDialogOpen.value = false
+    await navigateTo(destinations[role])
+  } catch (error) {
+    accountStatusKind.value = 'error'
+    accountStatus.value = apiErrorMessage(error)
+  }
 }
 
 function submitSellRequest() {
@@ -197,6 +244,9 @@ function handleKeydown(e: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  void store.loadPublicData().catch((error) => {
+    publicLoadError.value = error instanceof Error ? error.message : 'The live listings could not be loaded.'
+  })
 })
 
 onUnmounted(() => {
@@ -225,6 +275,10 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
         <button class="nav-cta" @click="showSellDialog">List a property <span>↗</span></button>
       </div>
     </header>
+    <div v-if="publicLoadError" class="demo-disclaimer" role="alert">
+      <strong>Live data unavailable</strong>
+      <span>{{ publicLoadError }}</span>
+    </div>
 
     <main>
       <section class="hero">
@@ -233,7 +287,7 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
           <h1>Find a place<br>where life <em>happens.</em></h1>
           <p>Thoughtfully selected homes, apartments, and lots to help you take the next step with confidence.</p>
           <div class="hero-actions"><a class="btn-primary" href="#properties" @click.prevent="showListView">Explore properties <span>↗</span></a><a class="text-link" href="#about">Discover our story</a></div>
-          <div class="hero-stats"><div><strong>{{ store.properties.length }}+</strong><span>Sample listings</span></div><div><strong>{{ store.agentCount }}</strong><span>Property agents</span></div><div><strong>4.9/5</strong><span>Client experience*</span></div></div>
+          <div class="hero-stats"><div><strong>{{ store.properties.length }}+</strong><span>Live listings</span></div><div><strong>{{ store.agentCount }}</strong><span>Property agents</span></div><div><strong>4.9/5</strong><span>Client experience*</span></div></div>
         </div>
         <div class="hero-image">
           <img src="https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1400&q=90" alt="Modern house with landscaped garden">
@@ -269,7 +323,7 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
             <div class="card-image" @click="selected = p">
               <img :src="imageFor(p)" :alt="p.title">
               <span class="type-badge">{{ p.listing_type === 'sale' ? 'FOR SALE' : 'FOR RENT' }}</span>
-              <button class="favorite-btn" :class="{ active: store.isFavorite(p.id) }" :aria-label="store.isFavorite(p.id) ? 'Remove from favorites' : 'Add to favorites'" @click.stop="store.toggleFavorite(p.id)">{{ store.isFavorite(p.id) ? '♥' : '♡' }}</button>
+              <button class="favorite-btn" :class="{ active: store.isFavorite(p.id) }" :aria-label="store.isFavorite(p.id) ? 'Remove from favorites' : 'Add to favorites'" @click.stop="toggleBackendFavorite(p.id)">{{ store.isFavorite(p.id) ? '♥' : '♡' }}</button>
             </div>
             <div class="card-body">
               <div class="property-price">{{ money(p.price) }}<small v-if="p.listing_type === 'rent'"> / month</small></div>
@@ -336,6 +390,10 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
           <input id="account-email" v-model="accountForm.email" required type="email" autocomplete="email" placeholder="you@example.com">
           <label for="account-password">Password</label>
           <input id="account-password" v-model="accountForm.password" required type="password" minlength="8" :autocomplete="accountMode === 'login' ? 'current-password' : 'new-password'" placeholder="At least 8 characters">
+          <template v-if="accountMode === 'login' && accountRole === 'admin'">
+            <label for="account-code">Two-factor code</label>
+            <input id="account-code" v-model="accountCode" type="text" maxlength="20" placeholder="Authenticator code or backup code">
+          </template>
           <template v-if="accountMode === 'register'">
             <label for="account-confirm-password">Confirm password</label>
             <input id="account-confirm-password" v-model="accountForm.confirmPassword" required type="password" minlength="8" autocomplete="new-password" placeholder="Enter your password again">

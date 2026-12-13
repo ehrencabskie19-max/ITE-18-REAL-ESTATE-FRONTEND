@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRealEstateStore, type Property } from '../stores/realEstate'
+import { apiErrorMessage, useKayaHomesApi } from '../utils/kayaHomesApi'
 
 useHead({ title: 'Customer home | KayaHomes' })
 
 const store = useRealEstateStore()
+const api = useKayaHomesApi()
+const liveStatus = ref('')
 const savedProperties = computed(() => store.properties.filter(property => store.isFavorite(property.id)))
 const searchQuery = ref('')
 const propertyTypeFilter = ref('all')
@@ -111,7 +114,17 @@ function openPropertyDetails(property: Property) {
   appointmentSuccess.value = ''
 }
 
-function submitViewingRequest() {
+async function toggleBackendFavorite(propertyId: number) {
+  try {
+    if (store.isFavorite(propertyId)) await api.removeFavorite(propertyId)
+    else await api.addFavorite(propertyId)
+    store.toggleFavorite(propertyId)
+  } catch (error) {
+    liveStatus.value = apiErrorMessage(error)
+  }
+}
+
+async function submitViewingRequest() {
   appointmentError.value = ''
   appointmentSuccess.value = ''
   if (!selectedProperty.value) return
@@ -134,17 +147,32 @@ function submitViewingRequest() {
     return
   }
 
-  const appointmentId = store.requestViewingAppointment({
-    property_id: selectedProperty.value.id,
-    ...appointmentForm
-  })
-  if (!appointmentId) {
-    appointmentError.value = 'This listing is not available for a viewing request.'
-    return
+  try {
+    const scheduledAt = new Date(`${appointmentForm.preferred_date}T${appointmentForm.preferred_time}:00+08:00`).toISOString()
+    await api.updateMe({
+      fullName: appointmentForm.name.trim(),
+      phone: appointmentForm.phone.trim()
+    })
+    await api.bookViewing(selectedProperty.value.id, scheduledAt, appointmentForm.note.trim())
+    appointmentSuccess.value = 'Your viewing request has been sent to the agent.'
+  } catch (error) {
+    appointmentError.value = apiErrorMessage(error)
   }
-
-  appointmentSuccess.value = 'Your viewing request has been sent to the agent.'
 }
+
+onMounted(async () => {
+  try {
+    await store.loadPublicData()
+    const favorites = await api.getFavorites()
+    store.favorites = favorites.data.map(item => ({
+      user_id: 4,
+      property_id: item.property.id,
+      created_at: new Date().toISOString()
+    }))
+  } catch (error) {
+    liveStatus.value = apiErrorMessage(error)
+  }
+})
 </script>
 
 <template>
@@ -160,6 +188,7 @@ function submitViewingRequest() {
         <NuxtLink class="logout-link" to="/">Log out</NuxtLink>
       </nav>
     </header>
+    <p v-if="liveStatus" class="empty-state" role="status">{{ liveStatus }}</p>
 
     <main class="customer-main">
       <section class="welcome">
@@ -228,7 +257,7 @@ function submitViewingRequest() {
               <p>{{ property.address_line }}</p>
               <div class="property-actions">
                 <strong>{{ formatPrice(property.price) }}</strong>
-                <button type="button" @click="store.toggleFavorite(property.id)">Remove saved</button>
+                <button type="button" @click="toggleBackendFavorite(property.id)">Remove saved</button>
               </div>
             </div>
           </article>
@@ -275,7 +304,7 @@ function submitViewingRequest() {
                 type="button"
                 :aria-label="store.isFavorite(property.id) ? `Remove ${property.title} from saved homes` : `Save ${property.title}`"
                 :aria-pressed="store.isFavorite(property.id)"
-                @click="store.toggleFavorite(property.id)"
+                @click="toggleBackendFavorite(property.id)"
               >{{ store.isFavorite(property.id) ? '♥' : '♡' }}</button>
             </div>
             <div class="browse-info">

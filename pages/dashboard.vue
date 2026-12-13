@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRealEstateStore, type AgentApplication, type ViewingAppointment } from '../stores/realEstate'
+import { apiErrorMessage, useKayaHomesApi } from '../utils/kayaHomesApi'
 
 useHead({ title: 'Admin Dashboard | KayaHomes' })
 
 const store = useRealEstateStore()
+const api = useKayaHomesApi()
+const liveStatus = ref('')
+const pendingProperties = ref<Array<Record<string, any>>>([])
 const applicationFilter = ref<'all' | 'pending' | 'approved' | 'rejected' | 'needs_revision'>('all')
 const applicationReasons = reactive<Record<number, string>>({})
 
@@ -15,17 +19,78 @@ const applications = computed(() => {
     : items.filter(application => application.status === applicationFilter.value)
 })
 
-function reviewApplication(application: AgentApplication, status: 'approved' | 'rejected' | 'needs_revision') {
-  store.reviewAgentApplication(application.id, status, applicationReasons[application.id] || '')
-  delete applicationReasons[application.id]
+async function reviewApplication(application: AgentApplication, status: 'approved' | 'rejected' | 'needs_revision') {
+  try {
+    if (status === 'needs_revision') {
+      await api.reviewAdminProfessional(application.id, 'REJECTED', applicationReasons[application.id] || 'Additional revision is required.')
+    } else {
+      await api.reviewAdminProfessional(application.id, status === 'approved' ? 'VERIFIED' : 'REJECTED', applicationReasons[application.id] || '')
+    }
+    store.reviewAgentApplication(application.id, status, applicationReasons[application.id] || '')
+    delete applicationReasons[application.id]
+  } catch (error) {
+    liveStatus.value = apiErrorMessage(error)
+  }
 }
 
 function updateAppointment(appointment: ViewingAppointment, status: ViewingAppointment['status']) {
   store.updateViewingAppointment(appointment.id, status, appointment.agent_note)
 }
 
-onMounted(() => {
-  store.loadPersistedData()
+async function approveProperty(propertyId: number) {
+  try {
+    await api.approveAdminProperty(propertyId)
+    pendingProperties.value = pendingProperties.value.filter(property => property.id !== propertyId)
+  } catch (error) {
+    liveStatus.value = apiErrorMessage(error)
+  }
+}
+
+async function rejectProperty(propertyId: number) {
+  try {
+    await api.rejectAdminProperty(propertyId, applicationReasons[propertyId] || 'Listing rejected by the administrator.')
+    pendingProperties.value = pendingProperties.value.filter(property => property.id !== propertyId)
+  } catch (error) {
+    liveStatus.value = apiErrorMessage(error)
+  }
+}
+
+onMounted(async () => {
+  try {
+    const [professionals, properties] = await Promise.all([
+      api.getAdminProfessionals(),
+      api.getAdminProperties()
+    ])
+
+    store.agentApplications = professionals.data.map((profile: Record<string, any>) => ({
+      id: profile.id,
+      applicant_type: 'broker',
+      full_name: profile.user.fullName,
+      email: profile.user.email,
+      phone: profile.phone || '',
+      agency_name: profile.agencyName || '',
+      prc_license_number: profile.licenseNumber || '',
+      prc_id_expiry: '',
+      accreditation_number: '',
+      supervising_broker_name: '',
+      government_id: null,
+      prc_id: null,
+      license_certificate: null,
+      accreditation_certificate: null,
+      seminar_certificate: null,
+      status: profile.verificationStatus === 'VERIFIED'
+        ? 'approved'
+        : profile.verificationStatus === 'REJECTED'
+          ? 'rejected'
+          : 'pending',
+      reason: profile.rejectionReason || '',
+      created_at: profile.createdAt,
+      updated_at: profile.reviewedAt || profile.createdAt
+    }))
+    pendingProperties.value = properties.data
+  } catch (error) {
+    liveStatus.value = apiErrorMessage(error)
+  }
 })
 </script>
 
@@ -41,6 +106,7 @@ onMounted(() => {
         <NuxtLink class="logout-link" to="/">Log out</NuxtLink>
       </nav>
     </header>
+    <p v-if="liveStatus" class="empty-state" role="status">{{ liveStatus }}</p>
 
     <main class="dashboard-main">
       <div class="dashboard-heading">
@@ -98,6 +164,31 @@ onMounted(() => {
               <button type="button" class="approve" @click="reviewApplication(application, 'approved')">Approve</button>
               <button type="button" class="revision" @click="reviewApplication(application, 'needs_revision')">Request revision</button>
               <button type="button" class="reject" @click="reviewApplication(application, 'rejected')">Reject</button>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="dashboard-panel">
+        <div class="panel-heading">
+          <h2>Pending listings</h2>
+          <span>{{ pendingProperties.length }} waiting for review</span>
+        </div>
+        <p v-if="pendingProperties.length === 0" class="empty-state">No listings are waiting for approval.</p>
+        <article v-for="property in pendingProperties" :key="property.id" class="application-card">
+          <div class="application-card-heading">
+            <div>
+              <strong>{{ property.title }}</strong>
+              <small>{{ property.propertyType?.name }} · {{ property.typeAndStatus?.listingType?.name }}</small>
+            </div>
+            <span class="status-badge">Pending review</span>
+          </div>
+          <p>{{ property.description }}</p>
+          <div class="review-controls">
+            <label>Rejection reason<textarea v-model="applicationReasons[property.id]" rows="2" placeholder="Required when rejecting"></textarea></label>
+            <div class="review-actions">
+              <button type="button" class="approve" @click="approveProperty(property.id)">Approve</button>
+              <button type="button" class="reject" @click="rejectProperty(property.id)">Reject</button>
             </div>
           </div>
         </article>

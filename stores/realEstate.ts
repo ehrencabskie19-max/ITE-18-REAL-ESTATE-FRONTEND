@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { useKayaHomesApi, type BackendProperty } from '../utils/kayaHomesApi'
 
 export type Property = {
   id: number
@@ -170,6 +171,108 @@ export const useRealEstateStore = defineStore('realEstate', {
     isFavorite: (state) => (propertyId: number) => state.favorites.some(favorite => favorite.user_id === 4 && favorite.property_id === propertyId)
   },
   actions: {
+    async loadPublicData() {
+      const api = useKayaHomesApi()
+      await this.loadLocations()
+
+      const result = await api.getProperties({ limit: 100 })
+      const professionalIds = new Map<number, number>()
+      const users: User[] = []
+      const profiles: ProfessionalProfile[] = []
+
+      result.data.forEach((item: BackendProperty) => {
+        if (!professionalIds.has(item.professional.id)) {
+          const professionalId = item.professional.id
+          const userId = professionalId + 1000
+          professionalIds.set(professionalId, professionalId)
+          users.push({
+            id: userId,
+            name: item.professional.user.fullName,
+            email: '',
+            phone_number: '',
+            role: 'professional',
+            account_status: 'active',
+            created_at: item.createdAt,
+            updated_at: item.updatedAt
+          })
+          profiles.push({
+            id: professionalId,
+            user_id: userId,
+            license_number: '',
+            agency_name: item.professional.agencyName || 'Independent Professional',
+            phone: '',
+            verification_status: item.professional.verificationStatus === 'VERIFIED' ? 'verified' : 'pending',
+            created_at: item.createdAt,
+            updated_at: item.updatedAt
+          })
+        }
+      })
+
+      this.properties = result.data.map(item => ({
+        id: item.id,
+        professional_id: item.professional.id,
+        tenant_id: null,
+        barangay_id: item.barangay.id,
+        title: item.title,
+        description: item.description,
+        listing_type: item.typeAndStatus.listingType.code.toLowerCase() as 'sale' | 'rent',
+        property_type: item.propertyType.code.toLowerCase() as 'house' | 'condo' | 'apartment' | 'lot',
+        price: Number(item.price),
+        floor_area: Number(item.floorArea || 0),
+        lot_area: Number(item.lotArea || 0),
+        bedrooms: item.bedrooms || 0,
+        bathrooms: item.bathrooms || 0,
+        address_line: item.addressLine || item.barangay.name,
+        latitude: item.latitude === null ? null : Number(item.latitude),
+        longitude: item.longitude === null ? null : Number(item.longitude),
+        listing_status: 'available',
+        created_at: item.createdAt,
+        updated_at: item.updatedAt
+      }))
+      this.propertyImages = result.data.flatMap(item =>
+        item.images.map(image => ({
+          id: image.id,
+          property_id: item.id,
+          image_url: image.imageUrl,
+          display_order: image.displayOrder,
+          created_at: item.createdAt
+        }))
+      )
+      if (profiles.length) {
+        this.users = users
+        this.professionalProfiles = profiles
+      }
+    },
+    async loadLocations() {
+      const api = useKayaHomesApi()
+      const provinces = await api.getProvinces()
+      this.provinces = provinces.map(province => ({ id: province.id, region_id: 1, name: province.name }))
+
+      const citiesMunicipalities: CityMunicipality[] = []
+      const barangays: Barangay[] = []
+
+      await Promise.all(provinces.map(async province => {
+        const cities = await api.getCities(province.id)
+        for (const city of cities) {
+          citiesMunicipalities.push({
+            id: city.id,
+            province_id: province.id,
+            name: city.name
+          })
+          const cityBarangays = await api.getBarangays(city.id)
+          for (const barangay of cityBarangays) {
+            barangays.push({
+              id: barangay.id,
+              city_municipality_id: city.id,
+              name: barangay.name
+            })
+          }
+        }
+      }))
+
+      this.citiesMunicipalities = citiesMunicipalities.sort((a, b) => a.name.localeCompare(b.name))
+      this.barangays = barangays.sort((a, b) => a.name.localeCompare(b.name))
+    },
     requestViewingAppointment(payload: ViewingAppointmentPayload) {
       if (!this.properties.some(property => property.id === payload.property_id)) return null
       const now = new Date().toISOString()

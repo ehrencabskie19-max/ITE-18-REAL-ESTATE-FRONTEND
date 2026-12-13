@@ -1,7 +1,50 @@
 type ApiRequestOptions = {
-  method: 'POST'
-  body: Record<string, string> | FormData
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE'
+  body?: Record<string, unknown> | FormData
   authenticated?: boolean
+}
+
+export type BackendProperty = {
+  id: number
+  title: string
+  description: string
+  price: number | string
+  floorArea: number | string | null
+  lotArea: number | string | null
+  bedrooms: number | null
+  bathrooms: number | null
+  addressLine: string | null
+  latitude: number | string | null
+  longitude: number | string | null
+  createdAt: string
+  updatedAt: string
+  propertyType: { id: number; code: string; name: string }
+  typeAndStatus: {
+    listingType: { id: number; code: string; name: string }
+    listingStatus: { code: string; name: string }
+  }
+  barangay: {
+    id: number
+    name: string
+    cityMunicipality: {
+      id: number
+      name: string
+      province: { id: number; name: string }
+    }
+  }
+  images: Array<{ id: number; imageUrl: string; displayOrder: number }>
+  professional: {
+    id: number
+    agencyName: string | null
+    verificationStatus: string
+    user: { fullName: string }
+  }
+}
+
+function queryString(query: Record<string, string | number>) {
+  const params = new URLSearchParams()
+  Object.entries(query).forEach(([key, value]) => params.set(key, String(value)))
+  return params.size ? `?${params.toString()}` : ''
 }
 
 const accessTokenKey = 'kayahomes_access_token'
@@ -29,12 +72,18 @@ export function useKayaHomesApi() {
 
     return await $fetch<T>(url(path), {
       method: options.method,
-      body: options.body,
+      ...(options.body ? { body: options.body } : {}),
       headers
     })
   }
 
   return {
+    registerConsumer(input: { fullName: string; email: string; password: string; phone?: string }) {
+      return request<unknown>('/auth/register', {
+        method: 'POST',
+        body: { role: 'CONSUMER', ...input }
+      })
+    },
     registerProfessional(input: {
       fullName: string
       email: string
@@ -61,16 +110,230 @@ export function useKayaHomesApi() {
       })
     },
     async login(email: string, password: string) {
-      const response = await request<{ accessToken?: unknown }>('/auth/login', {
+      const response = await request<{
+        accessToken?: unknown
+        twoFactorToken?: unknown
+        requiresTwoFactor?: boolean
+        user?: {
+          id: number
+          role: 'CONSUMER' | 'PROFESSIONAL' | 'ADMIN'
+          fullName: string
+          email: string
+          phone: string | null
+        }
+      }>('/auth/login', {
         method: 'POST',
         body: { email, password }
       })
 
-      if (typeof response.accessToken !== 'string' || !response.accessToken) {
+      if (typeof response.accessToken === 'string' && response.accessToken) {
+        if (import.meta.client) sessionStorage.setItem(accessTokenKey, response.accessToken)
+      } else if (typeof response.twoFactorToken === 'string' && response.twoFactorToken) {
+        if (import.meta.client) sessionStorage.setItem(`${accessTokenKey}_2fa`, response.twoFactorToken)
+      } else {
         throw new Error('The API login response did not include an access token.')
       }
 
-      if (import.meta.client) sessionStorage.setItem(accessTokenKey, response.accessToken)
+      return response
+    },
+    verifyTwoFactor(code: string, setup = false) {
+      const token = import.meta.client ? sessionStorage.getItem(`${accessTokenKey}_2fa`) : null
+      if (!token) throw new Error('Your admin login needs to start again.')
+
+      return $fetch<{ accessToken: string; backupCodes?: string[] }>(
+        url(setup ? '/auth/2fa/enable' : '/auth/2fa/verify'),
+        {
+          method: 'POST',
+          body: { code },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+        }
+      ).then((response) => {
+        if (import.meta.client) {
+          sessionStorage.setItem(accessTokenKey, response.accessToken)
+          sessionStorage.removeItem(`${accessTokenKey}_2fa`)
+        }
+        return response
+      })
+    },
+    setupTwoFactor() {
+      const token = import.meta.client ? sessionStorage.getItem(`${accessTokenKey}_2fa`) : null
+      if (!token) throw new Error('Your admin login needs to start again.')
+      return $fetch<unknown>(url('/auth/2fa/setup'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      })
+    },
+    logout() {
+      if (import.meta.client) {
+        sessionStorage.removeItem(accessTokenKey)
+        sessionStorage.removeItem(`${accessTokenKey}_2fa`)
+      }
+    },
+    getCurrentUser() {
+      return request<unknown>('/auth/me', {
+        method: 'GET',
+        authenticated: true
+      })
+    },
+    updateMe(input: { fullName?: string; phone?: string }) {
+      return request<unknown>('/users/me', {
+        method: 'PATCH',
+        body: input,
+        authenticated: true
+      })
+    },
+    getProvinces() {
+      return request<Array<{ id: number; name: string }>>('/locations/provinces', {
+        method: 'GET'
+      })
+    },
+    getCities(provinceId: number) {
+      return request<Array<{ id: number; provinceId: number; name: string }>>(`/locations/provinces/${provinceId}/cities`, {
+        method: 'GET'
+      })
+    },
+    getBarangays(cityId: number) {
+      return request<Array<{ id: number; cityMunicipalityId: number; name: string }>>(`/locations/cities/${cityId}/barangays`, {
+        method: 'GET'
+      })
+    },
+    getProperties(query: Record<string, string | number> = {}) {
+      const params = new URLSearchParams()
+      Object.entries(query).forEach(([key, value]) => params.set(key, String(value)))
+      const suffix = params.size ? `?${params.toString()}` : ''
+      return request<{
+        data: BackendProperty[]
+        total: number
+        page: number
+        limit: number
+      }>(`/properties${suffix}`, { method: 'GET' })
+    },
+    getMineProperties(query: Record<string, string | number> = {}) {
+      return request<{
+        data: BackendProperty[]
+        total: number
+        page: number
+        limit: number
+      }>(`/properties/mine${queryString(query)}`, {
+        method: 'GET',
+        authenticated: true
+      })
+    },
+    createProperty(input: Record<string, unknown>) {
+      return request<BackendProperty>('/properties', {
+        method: 'POST',
+        body: input,
+        authenticated: true
+      })
+    },
+    submitProperty(propertyId: number) {
+      return request<unknown>(`/properties/${propertyId}/submit`, {
+        method: 'POST',
+        authenticated: true
+      })
+    },
+    addFavorite(propertyId: number) {
+      return request<unknown>(`/favorites/${propertyId}`, {
+        method: 'POST',
+        authenticated: true
+      })
+    },
+    removeFavorite(propertyId: number) {
+      return request<unknown>(`/favorites/${propertyId}`, {
+        method: 'DELETE',
+        authenticated: true
+      })
+    },
+    getFavorites() {
+      return request<{ data: Array<{ property: BackendProperty }>; total: number }>(
+        '/favorites',
+        { method: 'GET', authenticated: true }
+      )
+    },
+    createInquiry(propertyId: number, message: string) {
+      return request<unknown>(`/properties/${propertyId}/inquiries`, {
+        method: 'POST',
+        body: { message },
+        authenticated: true
+      })
+    },
+    getMineInquiries(query: Record<string, string | number> = {}) {
+      return request<unknown>(`/inquiries/mine${queryString(query)}`, {
+        method: 'GET',
+        authenticated: true
+      })
+    },
+    getReceivedInquiries(query: Record<string, string | number> = {}) {
+      return request<unknown>(`/inquiries/received${queryString(query)}`, {
+        method: 'GET',
+        authenticated: true
+      })
+    },
+    updateInquiryStatus(inquiryId: number, status: 'READ' | 'RESPONDED' | 'CLOSED') {
+      return request<unknown>(`/inquiries/${inquiryId}/status`, {
+        method: 'PATCH',
+        body: { status },
+        authenticated: true
+      })
+    },
+    bookViewing(propertyId: number, scheduledAt: string, note = '') {
+      return request<unknown>(`/properties/${propertyId}/viewings`, {
+        method: 'POST',
+        body: { scheduledAt, ...(note ? { note } : {}) },
+        authenticated: true
+      })
+    },
+    getMineViewings(query: Record<string, string | number> = {}) {
+      return request<unknown>(`/viewings/mine${queryString(query)}`, {
+        method: 'GET',
+        authenticated: true
+      })
+    },
+    getReceivedViewings(query: Record<string, string | number> = {}) {
+      return request<unknown>(`/viewings/received${queryString(query)}`, {
+        method: 'GET',
+        authenticated: true
+      })
+    },
+    updateViewing(viewingId: number, action: 'confirm' | 'decline' | 'complete' | 'no-show' | 'cancel', reason = '') {
+      return request<unknown>(`/viewings/${viewingId}/${action}`, {
+        method: 'POST',
+        ...(reason ? { body: { reason } } : {}),
+        authenticated: true
+      })
+    },
+    getAdminProfessionals(status?: 'PENDING' | 'VERIFIED' | 'REJECTED') {
+      const query = status ? `?status=${status}` : ''
+      return request<{ data: Array<Record<string, unknown>>; total: number }>(`/admin/professionals${query}`, {
+        method: 'GET',
+        authenticated: true
+      })
+    },
+    reviewAdminProfessional(professionalId: number, status: 'VERIFIED' | 'REJECTED', rejectionReason = '') {
+      return request<unknown>(`/admin/professionals/${professionalId}/verification`, {
+        method: 'PATCH',
+        body: { status, ...(status === 'REJECTED' ? { rejectionReason } : {}) },
+        authenticated: true
+      })
+    },
+    getAdminProperties(status = 'PENDING_REVIEW') {
+      return request<{ data: BackendProperty[]; total: number }>(`/admin/properties?status=${status}`, {
+        method: 'GET',
+        authenticated: true
+      })
+    },
+    approveAdminProperty(propertyId: number) {
+      return request<unknown>(`/admin/properties/${propertyId}/approve`, {
+        method: 'POST',
+        authenticated: true
+      })
+    },
+    rejectAdminProperty(propertyId: number, reason: string) {
+      return request<unknown>(`/admin/properties/${propertyId}/reject`, {
+        method: 'POST',
+        body: { reason },
+        authenticated: true
+      })
     },
     uploadProfessionalDocument(documentType: 'PRC_ID' | 'GOVERNMENT_ID', file: File) {
       const body = new FormData()
