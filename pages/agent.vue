@@ -453,7 +453,7 @@ onUnmounted(clearPhotoPreviews)
         </article>
       </section>
 
-      <section class="agent-panel">
+      <section id="new-listing" class="agent-panel">
         <div class="panel-heading"><div><span class="eyebrow">NEW LISTING</span><h2>Create a property listing</h2></div></div>
         <form class="listing-form" @submit.prevent="createAndSubmitListing">
           <label>Title

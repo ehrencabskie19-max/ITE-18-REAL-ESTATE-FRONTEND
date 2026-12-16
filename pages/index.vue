@@ -156,7 +156,7 @@ async function continueToListing() {
   }
 
   accountSessionStatus.value = ''
-  await navigateTo('/agent')
+  await navigateTo('/agent#new-listing')
 }
 
 async function showSellDialog() {
