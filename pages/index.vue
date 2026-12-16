@@ -19,6 +19,8 @@ const listingAccountPending = ref(false)
 const accountMode = ref<'login' | 'register'>('login')
 const accountRole = ref<'customer' | 'agent' | 'admin'>('customer')
 const accountForm = reactive({ name: '', email: '', password: '', confirmPassword: '' })
+const accountPasswordVisible = ref(false)
+const accountConfirmPasswordVisible = ref(false)
 const accountStatus = ref('')
 const accountStatusKind = ref<'info' | 'error'>('info')
 const publicLoadError = ref('')
@@ -158,6 +160,8 @@ function showAccountDialog(mode: 'login' | 'register' = 'login', forListing = fa
   accountForm.email = ''
   accountForm.password = ''
   accountForm.confirmPassword = ''
+  accountPasswordVisible.value = false
+  accountConfirmPasswordVisible.value = false
   accountStatus.value = ''
   accountDialogOpen.value = true
 }
@@ -481,10 +485,16 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
             <label for="account-email">Email address</label>
             <input id="account-email" v-model="accountForm.email" required type="email" autocomplete="email" placeholder="you@example.com">
             <label for="account-password">Password</label>
-            <input id="account-password" v-model="accountForm.password" required type="password" minlength="8" :autocomplete="accountMode === 'login' ? 'current-password' : 'new-password'" placeholder="At least 8 characters">
+            <div class="password-input-wrap">
+              <input id="account-password" v-model="accountForm.password" required :type="accountPasswordVisible ? 'text' : 'password'" minlength="8" :autocomplete="accountMode === 'login' ? 'current-password' : 'new-password'" placeholder="At least 8 characters">
+              <button class="password-toggle" type="button" :aria-label="accountPasswordVisible ? 'Hide password' : 'Show password'" :aria-pressed="accountPasswordVisible" @click="accountPasswordVisible = !accountPasswordVisible">{{ accountPasswordVisible ? 'Hide' : 'Show' }}</button>
+            </div>
             <template v-if="accountMode === 'register'">
               <label for="account-confirm-password">Confirm password</label>
-              <input id="account-confirm-password" v-model="accountForm.confirmPassword" required type="password" minlength="8" autocomplete="new-password" placeholder="Enter your password again">
+              <div class="password-input-wrap">
+                <input id="account-confirm-password" v-model="accountForm.confirmPassword" required :type="accountConfirmPasswordVisible ? 'text' : 'password'" minlength="8" autocomplete="new-password" placeholder="Enter your password again">
+                <button class="password-toggle" type="button" :aria-label="accountConfirmPasswordVisible ? 'Hide confirm password' : 'Show confirm password'" :aria-pressed="accountConfirmPasswordVisible" @click="accountConfirmPasswordVisible = !accountConfirmPasswordVisible">{{ accountConfirmPasswordVisible ? 'Hide' : 'Show' }}</button>
+              </div>
             </template>
           </template>
           <p v-if="accountStatus" class="account-status" :class="{ error: accountStatusKind === 'error' }" role="status">{{ accountStatus }}</p>

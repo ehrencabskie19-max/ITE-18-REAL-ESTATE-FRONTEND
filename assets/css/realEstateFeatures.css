@@ -70,6 +70,11 @@ body,body .app-shell *{font-family:var(--font-simple);font-style:normal}
 .account-modal form{display:grid;gap:7px}
 .account-modal form label{display:grid;gap:7px;margin:7px 0;color:var(--ink);font-size:11px;font-weight:700}
 .account-modal form input,.account-modal form select{width:100%;padding:12px;border:1px solid #dedfd7;background:#fff;font-size:12px;outline-color:var(--green)}
+.password-input-wrap{position:relative;display:block;width:100%}
+.password-field-group{display:grid;gap:7px;min-width:0}
+.password-input-wrap input{padding-right:62px!important}
+.password-toggle{position:absolute;top:50%;right:10px;transform:translateY(-50%);border:0;background:transparent;color:var(--green);font-size:10px;font-weight:700;line-height:1;padding:6px}
+.password-toggle:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .account-modal .account-status{padding:10px;background:#edf8ef;color:#246c36;font-size:11px}
 .account-modal .account-status.error{background:#fff0f0;color:#a72b2b}
 .account-note{display:block;margin-top:16px;color:var(--muted);font-size:10px;line-height:1.6}

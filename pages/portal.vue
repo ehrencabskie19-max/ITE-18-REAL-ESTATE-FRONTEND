@@ -37,6 +37,8 @@ const emailVerified = ref(false)
 const errorMessage = ref('')
 const statusMessage = ref('')
 const isBusy = ref(false)
+const passwordVisible = ref(false)
+const confirmPasswordVisible = ref(false)
 const maxFileSize = 5 * 1024 * 1024
 
 const emailIsValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim()))
@@ -230,8 +232,20 @@ onUnmounted(() => {
             <label>Phone<input v-model.trim="form.phone" required type="tel" autocomplete="tel" placeholder="+63 9XX XXX XXXX"></label>
             <label>Agency<input v-model.trim="form.agency_name" required autocomplete="organization" placeholder="Agency or brokerage"></label>
             <label>PRC license number<input v-model.trim="form.prc_license_number" required placeholder="License number"></label>
-            <label>Password<input v-model="form.password" required type="password" minlength="8" autocomplete="new-password"></label>
-            <label>Confirm password<input v-model="form.confirm_password" required type="password" minlength="8" autocomplete="new-password"></label>
+            <div class="password-field-group">
+              <label for="professional-password">Password</label>
+              <div class="password-input-wrap">
+                <input id="professional-password" v-model="form.password" required :type="passwordVisible ? 'text' : 'password'" minlength="8" autocomplete="new-password">
+                <button class="password-toggle" type="button" :aria-label="passwordVisible ? 'Hide password' : 'Show password'" :aria-pressed="passwordVisible" @click="passwordVisible = !passwordVisible">{{ passwordVisible ? 'Hide' : 'Show' }}</button>
+              </div>
+            </div>
+            <div class="password-field-group">
+              <label for="professional-confirm-password">Confirm password</label>
+              <div class="password-input-wrap">
+                <input id="professional-confirm-password" v-model="form.confirm_password" required :type="confirmPasswordVisible ? 'text' : 'password'" minlength="8" autocomplete="new-password">
+                <button class="password-toggle" type="button" :aria-label="confirmPasswordVisible ? 'Hide confirm password' : 'Show confirm password'" :aria-pressed="confirmPasswordVisible" @click="confirmPasswordVisible = !confirmPasswordVisible">{{ confirmPasswordVisible ? 'Hide' : 'Show' }}</button>
+              </div>
+            </div>
           </div>
 
           <div class="application-fields">
