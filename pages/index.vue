@@ -24,6 +24,8 @@ const accountStatusKind = ref<'info' | 'error'>('info')
 const publicLoadError = ref('')
 const api = useKayaHomesApi()
 const accountCode = ref('')
+const accountTwoFactorPending = ref(false)
+const accountTwoFactorRole = ref<'CONSUMER' | 'PROFESSIONAL' | 'ADMIN' | null>(null)
 const accountVerificationPending = ref(false)
 const accountVerificationCode = ref('')
 const mortgage = reactive({ price: 4850000, downPaymentPercent: 20, annualRate: 7, termYears: 20 })
@@ -161,8 +163,12 @@ function showAccountDialog(mode: 'login' | 'register' = 'login', forListing = fa
 }
 
 function closeAccountDialog() {
+  if (accountTwoFactorPending.value) api.cancelTwoFactorLogin()
   accountDialogOpen.value = false
   listingAccountPending.value = false
+  accountTwoFactorPending.value = false
+  accountTwoFactorRole.value = null
+  accountCode.value = ''
   accountVerificationPending.value = false
   accountVerificationCode.value = ''
 }
@@ -170,6 +176,28 @@ function closeAccountDialog() {
 async function submitAccount() {
   accountStatusKind.value = 'info'
   accountStatus.value = ''
+  if (accountTwoFactorPending.value) {
+    if (!accountCode.value.trim()) {
+      accountStatusKind.value = 'error'
+      accountStatus.value = 'Enter your authenticator code or backup code.'
+      return
+    }
+
+    try {
+      await api.verifyTwoFactor(accountCode.value.trim())
+      const role = accountTwoFactorRole.value || 'ADMIN'
+      accountTwoFactorPending.value = false
+      accountTwoFactorRole.value = null
+      accountCode.value = ''
+      accountDialogOpen.value = false
+      await navigateTo(role === 'ADMIN' ? '/dashboard' : role === 'PROFESSIONAL' ? '/agent' : '/customer')
+    } catch (error) {
+      accountStatusKind.value = 'error'
+      accountStatus.value = apiErrorMessage(error)
+    }
+    return
+  }
+
   if (accountVerificationPending.value) {
     if (!/^\d{6}$/.test(accountVerificationCode.value.trim())) {
       accountStatusKind.value = 'error'
@@ -227,12 +255,11 @@ async function submitAccount() {
   try {
     const response = await api.login(accountForm.email.trim(), accountForm.password)
     if (response.requiresTwoFactor || response.twoFactorToken) {
-      if (!accountCode.value.trim()) {
-        accountStatus.value = 'Enter the 6-digit admin authenticator code.'
-        accountStatusKind.value = 'error'
-        return
-      }
-      await api.verifyTwoFactor(accountCode.value.trim())
+      accountTwoFactorPending.value = true
+      accountTwoFactorRole.value = response.user?.role || (accountRole.value === 'admin' ? 'ADMIN' : accountRole.value === 'agent' ? 'PROFESSIONAL' : 'CONSUMER')
+      accountCode.value = ''
+      accountStatus.value = 'Your credentials are valid. Enter your admin authenticator code or backup code to continue.'
+      return
     }
 
     const role = response.user?.role || (accountRole.value === 'agent' ? 'PROFESSIONAL' : accountRole.value === 'admin' ? 'ADMIN' : 'CONSUMER')
@@ -419,9 +446,9 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
       <section class="inquiry-modal account-modal" role="dialog" aria-modal="true" aria-labelledby="account-title">
         <button class="modal-close" aria-label="Close account dialog" @click="closeAccountDialog">×</button>
         <div class="eyebrow"><span></span> {{ listingAccountPending ? 'ACCOUNT REQUIRED TO LIST' : 'KAYAHOMES ACCOUNT' }}</div>
-        <h2 id="account-title">{{ accountVerificationPending ? 'Verify your email.' : listingAccountPending ? (accountMode === 'login' ? 'Log in to continue.' : 'Create an account to continue.') : (accountMode === 'login' ? 'Welcome back.' : 'Create an account.') }}</h2>
+        <h2 id="account-title">{{ accountVerificationPending ? 'Verify your email.' : accountTwoFactorPending ? 'Complete two-factor authentication.' : listingAccountPending ? (accountMode === 'login' ? 'Log in to continue.' : 'Create an account to continue.') : (accountMode === 'login' ? 'Welcome back.' : 'Create an account.') }}</h2>
         <p v-if="listingAccountPending" class="form-intro">Sign in or register before sharing your property details with the listing network.</p>
-        <div v-if="!accountVerificationPending" class="account-tabs" role="tablist" aria-label="Choose login or registration">
+        <div v-if="!accountVerificationPending && !accountTwoFactorPending" class="account-tabs" role="tablist" aria-label="Choose login or registration">
           <button type="button" role="tab" :aria-selected="accountMode === 'login'" :class="{ active: accountMode === 'login' }" @click="accountMode = 'login'; accountStatus = ''">Log in</button>
           <button type="button" role="tab" :aria-selected="accountMode === 'register'" :class="{ active: accountMode === 'register' }" @click="accountMode = 'register'; accountStatus = ''">Register</button>
         </div>
@@ -433,11 +460,16 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
             <label for="account-verification-code">Email verification code</label>
             <input id="account-verification-code" v-model.trim="accountVerificationCode" required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="123456">
           </template>
+          <template v-else-if="accountTwoFactorPending">
+            <p class="form-intro">Your credentials are correct. Enter the code from your admin authenticator app, or use a backup code.</p>
+            <label for="account-code">Authenticator or backup code</label>
+            <input id="account-code" v-model.trim="accountCode" required inputmode="numeric" autocomplete="one-time-code" maxlength="20" placeholder="Enter your code">
+          </template>
           <template v-else-if="accountMode === 'register'">
             <label for="account-name">Full name</label>
             <input id="account-name" v-model="accountForm.name" required autocomplete="name" placeholder="Your full name">
           </template>
-          <template v-else-if="!accountVerificationPending">
+          <template v-else-if="!accountVerificationPending && !accountTwoFactorPending">
             <label for="account-role">Continue as</label>
             <select id="account-role" v-model="accountRole">
               <option value="customer">Customer</option>
@@ -445,26 +477,22 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
               <option value="admin">Admin</option>
             </select>
           </template>
-          <template v-if="!accountVerificationPending">
+          <template v-if="!accountVerificationPending && !accountTwoFactorPending">
             <label for="account-email">Email address</label>
             <input id="account-email" v-model="accountForm.email" required type="email" autocomplete="email" placeholder="you@example.com">
             <label for="account-password">Password</label>
             <input id="account-password" v-model="accountForm.password" required type="password" minlength="8" :autocomplete="accountMode === 'login' ? 'current-password' : 'new-password'" placeholder="At least 8 characters">
-            <template v-if="accountMode === 'login' && accountRole === 'admin'">
-              <label for="account-code">Two-factor code</label>
-              <input id="account-code" v-model="accountCode" type="text" maxlength="20" placeholder="Authenticator code or backup code">
-            </template>
             <template v-if="accountMode === 'register'">
               <label for="account-confirm-password">Confirm password</label>
               <input id="account-confirm-password" v-model="accountForm.confirmPassword" required type="password" minlength="8" autocomplete="new-password" placeholder="Enter your password again">
             </template>
           </template>
           <p v-if="accountStatus" class="account-status" :class="{ error: accountStatusKind === 'error' }" role="status">{{ accountStatus }}</p>
-          <button class="btn-primary full-btn" type="submit">{{ accountVerificationPending ? 'Verify email' : accountMode === 'login' ? 'Log in' : 'Create account' }} <span>↗</span></button>
-          <button v-if="!accountVerificationPending && !listingAccountPending && accountMode === 'login' && accountRole === 'customer'" class="text-link" type="button" @click="startAccountVerification">Enter email verification code</button>
+          <button class="btn-primary full-btn" type="submit">{{ accountVerificationPending ? 'Verify email' : accountTwoFactorPending ? 'Verify code and log in' : accountMode === 'login' ? 'Log in' : 'Create account' }} <span>↗</span></button>
+          <button v-if="!accountVerificationPending && !accountTwoFactorPending && !listingAccountPending && accountMode === 'login' && accountRole === 'customer'" class="text-link" type="button" @click="startAccountVerification">Enter email verification code</button>
           <button v-if="accountVerificationPending" class="text-link" type="button" @click="resendAccountVerificationCode">Resend code</button>
         </form>
-        <small class="account-note">{{ listingAccountPending ? 'Demo only: credentials are not verified and no account is created.' : accountVerificationPending ? 'Check your inbox, including spam, for the verification code.' : 'Customer accounts are verified through KayaHomes API before login.' }} <NuxtLink to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
+        <small class="account-note">{{ listingAccountPending ? 'Demo only: credentials are not verified and no account is created.' : accountVerificationPending ? 'Check your inbox, including spam, for the verification code.' : accountTwoFactorPending ? 'Use the authenticator code or backup code configured for this admin account.' : 'Customer accounts are verified through KayaHomes API before login.' }} <NuxtLink to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
       </section>
     </div>
 

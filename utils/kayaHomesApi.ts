@@ -175,6 +175,9 @@ export function useKayaHomesApi() {
         return response
       })
     },
+    cancelTwoFactorLogin() {
+      if (import.meta.client) sessionStorage.removeItem(`${accessTokenKey}_2fa`)
+    },
     setupTwoFactor() {
       const token = import.meta.client ? sessionStorage.getItem(`${accessTokenKey}_2fa`) : null
       if (!token) throw new Error('Your admin login needs to start again.')
