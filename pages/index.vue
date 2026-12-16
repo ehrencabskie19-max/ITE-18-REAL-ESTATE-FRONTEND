@@ -249,6 +249,22 @@ async function submitAccount() {
   }
 }
 
+function startAccountVerification() {
+  accountStatusKind.value = 'info'
+  accountStatus.value = ''
+  const email = accountForm.email.trim().toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    accountStatusKind.value = 'error'
+    accountStatus.value = 'Enter the email address you registered with first.'
+    return
+  }
+
+  accountForm.email = email
+  accountVerificationPending.value = true
+  accountVerificationCode.value = ''
+  accountStatus.value = `Enter the 6-digit verification code sent to ${email}.`
+}
+
 async function resendAccountVerificationCode() {
   accountStatusKind.value = 'info'
   accountStatus.value = ''
@@ -411,7 +427,9 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
         </div>
         <form @submit.prevent="submitAccount">
           <template v-if="accountVerificationPending">
-            <p class="form-intro">A 6-digit code was sent to <strong>{{ accountForm.email }}</strong>. You must verify this email before you can log in.</p>
+            <p class="form-intro">Enter the 6-digit code sent to your email. You must verify this email before you can log in.</p>
+            <label for="account-verification-email">Email address</label>
+            <input id="account-verification-email" v-model.trim="accountForm.email" required type="email" autocomplete="email" placeholder="you@example.com">
             <label for="account-verification-code">Email verification code</label>
             <input id="account-verification-code" v-model.trim="accountVerificationCode" required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="123456">
           </template>
@@ -443,6 +461,7 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
           </template>
           <p v-if="accountStatus" class="account-status" :class="{ error: accountStatusKind === 'error' }" role="status">{{ accountStatus }}</p>
           <button class="btn-primary full-btn" type="submit">{{ accountVerificationPending ? 'Verify email' : accountMode === 'login' ? 'Log in' : 'Create account' }} <span>↗</span></button>
+          <button v-if="!accountVerificationPending && !listingAccountPending && accountMode === 'login' && accountRole === 'customer'" class="text-link" type="button" @click="startAccountVerification">Enter email verification code</button>
           <button v-if="accountVerificationPending" class="text-link" type="button" @click="resendAccountVerificationCode">Resend code</button>
         </form>
         <small class="account-note">{{ listingAccountPending ? 'Demo only: credentials are not verified and no account is created.' : accountVerificationPending ? 'Check your inbox, including spam, for the verification code.' : 'Customer accounts are verified through KayaHomes API before login.' }} <NuxtLink to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
