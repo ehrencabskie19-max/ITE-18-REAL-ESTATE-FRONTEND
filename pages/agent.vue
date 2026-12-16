@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRealEstateStore, type Property, type ViewingAppointment, type ViewingAppointmentStatus } from '../stores/realEstate'
 import {
   apiErrorMessage,
@@ -39,6 +39,7 @@ const cities = ref<Array<{ id: number; provinceId: number; name: string }>>([])
 const barangays = ref<Array<{ id: number; cityMunicipalityId: number; name: string }>>([])
 const selectedPropertyType = computed(() => propertyTypes.value.find(type => type.id === Number(listingForm.propertyTypeId)))
 const photos = ref<File[]>([])
+const photoPreviews = ref<Array<{ name: string; url: string }>>([])
 const photoError = ref('')
 const listingMessage = ref('')
 const listingBusy = ref(false)
@@ -231,11 +232,17 @@ async function loadBarangays() {
   }
 }
 
+function clearPhotoPreviews() {
+  photoPreviews.value.forEach(photo => URL.revokeObjectURL(photo.url))
+  photoPreviews.value = []
+}
+
 function selectPhotos(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files || [])
   const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
   const invalidFile = files.find(file => !allowedTypes.has(file.type) || file.size > 5 * 1024 * 1024)
+  clearPhotoPreviews()
   if (invalidFile) {
     photos.value = []
     photoError.value = invalidFile.size > 5 * 1024 * 1024
@@ -245,6 +252,10 @@ function selectPhotos(event: Event) {
     return
   }
   photos.value = files
+  photoPreviews.value = files.map(file => ({
+    name: file.name,
+    url: URL.createObjectURL(file)
+  }))
   photoError.value = ''
   listingMessage.value = ''
   input.value = ''
@@ -269,6 +280,7 @@ function resetListingForm() {
   cities.value = []
   barangays.value = []
   photos.value = []
+  clearPhotoPreviews()
   photoError.value = ''
   draftPropertyId.value = null
   uploadedPhotoCount.value = 0
@@ -390,6 +402,8 @@ onMounted(async () => {
     liveStatus.value = apiErrorMessage(error)
   }
 })
+
+onUnmounted(clearPhotoPreviews)
 </script>
 
 <template>
@@ -502,6 +516,15 @@ onMounted(async () => {
             <input type="file" accept="image/jpeg,image/png,image/webp" multiple required :disabled="draftPropertyId !== null" @change="selectPhotos">
           </label>
           <p class="form-help">At least 3 photos are required. {{ photos.length }} selected; {{ uploadedPhotoCount }} uploaded.</p>
+          <div v-if="photoPreviews.length" class="photo-preview-grid" aria-label="Selected property photo previews">
+            <figure v-for="(photo, index) in photoPreviews" :key="photo.url" class="photo-preview">
+              <img :src="photo.url" :alt="`Selected photo ${index + 1}: ${photo.name}`">
+              <figcaption>
+                <span>{{ photo.name }}</span>
+                <small v-if="index < uploadedPhotoCount">Uploaded</small>
+              </figcaption>
+            </figure>
+          </div>
           <p v-if="photoError" class="form-error" role="alert">{{ photoError }}</p>
           <p v-if="listingMessage" class="form-success" role="status">{{ listingMessage }}</p>
           <p v-if="draftPropertyId !== null" class="form-help">Draft #{{ draftPropertyId }} is saved. Upload progress is retained if an image upload fails; retry to continue.</p>
@@ -563,6 +586,6 @@ onMounted(async () => {
 .summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:22px}.summary-grid article{display:grid;gap:8px;padding:16px;border:1px solid var(--line);background:#fff}.summary-grid span{color:var(--muted);font-size:10px}.summary-grid strong{font-size:22px}
 .agent-panel{margin-bottom:18px;padding:22px;border:1px solid var(--line);background:#fff}.panel-heading{margin-bottom:14px}.panel-heading h2{margin:5px 0 0;font-size:18px}.empty-state{margin:0;color:var(--muted);font-size:11px}.listing-row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:13px 0;border-top:1px solid var(--line)}.listing-row>div,.activity-heading>div{display:grid;gap:5px}.listing-row strong,.activity-heading strong{font-size:12px}.listing-row small,.activity-heading small{color:var(--muted);font-size:10px}.listing-image{width:78px;height:68px;flex:none;object-fit:cover}.listing-details{flex:1;min-width:0}.listing-title-line{display:flex;align-items:center;gap:9px}.listing-status{padding:4px 7px;background:#edf5ef;color:#246c36;font-size:8px;font-weight:700;text-transform:capitalize}.listing-status.status-sold,.listing-status.status-rented{background:#f4f1e9;color:#6d5b37}.listing-features{display:flex;gap:9px;color:var(--muted);font-size:9px}.listing-price{font-size:11px;font-weight:700;white-space:nowrap}.listing-price small{font-size:9px;font-weight:400}
 .activity-card{padding:14px 0;border-top:1px solid var(--line)}.activity-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.activity-card p{color:#4e5752;font-size:11px;line-height:1.6}.status{padding:6px 8px;background:#f4f1e9;color:#6d5b37;font-size:9px;text-transform:capitalize}.appointment-controls{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.appointment-controls label{display:grid;gap:5px;color:var(--muted);font-size:9px;font-weight:700}.appointment-controls button{border:0;padding:10px 12px;background:var(--green);color:#fff;font-size:10px;font-weight:700}
-.listing-form{display:grid;gap:12px}.listing-form>label,.listing-form .form-grid>label{display:grid;gap:6px;color:var(--muted);font-size:10px;font-weight:700}.listing-form input,.listing-form textarea,.listing-form select{width:100%;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:12px}.listing-form input[type=file]{padding:8px}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-help{margin:0;color:var(--muted);font-size:10px;line-height:1.5}.form-error{margin:0;color:#9a342d;font-size:11px}.form-success{margin:0;color:#246c36;font-size:11px}.submit-listing{justify-self:start;border:0;padding:11px 15px;background:var(--green);color:#fff;font-size:11px;font-weight:700;cursor:pointer}.submit-listing:disabled{opacity:.6;cursor:wait}
+.listing-form{display:grid;gap:12px}.listing-form>label,.listing-form .form-grid>label{display:grid;gap:6px;color:var(--muted);font-size:10px;font-weight:700}.listing-form input,.listing-form textarea,.listing-form select{width:100%;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:12px}.listing-form input[type=file]{padding:8px}.photo-preview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}.photo-preview{min-width:0;margin:0;border:1px solid var(--line);background:#fff}.photo-preview img{display:block;width:100%;height:90px;object-fit:cover}.photo-preview figcaption{display:grid;gap:4px;padding:7px;color:var(--muted);font-size:9px}.photo-preview figcaption>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.photo-preview figcaption small{color:#246c36}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-help{margin:0;color:var(--muted);font-size:10px;line-height:1.5}.form-error{margin:0;color:#9a342d;font-size:11px}.form-success{margin:0;color:#246c36;font-size:11px}.submit-listing{justify-self:start;border:0;padding:11px 15px;background:var(--green);color:#fff;font-size:11px;font-weight:700;cursor:pointer}.submit-listing:disabled{opacity:.6;cursor:wait}
 @media(max-width:640px){.agent-header{min-height:0;padding:12px 5%;align-items:flex-start;flex-direction:column;gap:10px}.agent-header nav{width:100%;justify-content:flex-start;gap:4px}.agent-header nav a{padding:9px 10px;font-size:14px}.agent-main{width:92%;padding:30px 0 48px}.welcome{align-items:stretch;flex-direction:column}.welcome h1{font-size:30px}.summary-grid{grid-template-columns:1fr}.agent-panel{padding:17px}.activity-heading,.listing-row{align-items:flex-start;flex-direction:column}.listing-row{gap:9px}.listing-image{width:100%;height:160px}.listing-price{padding-top:2px}.form-grid{grid-template-columns:1fr}}
 </style>
