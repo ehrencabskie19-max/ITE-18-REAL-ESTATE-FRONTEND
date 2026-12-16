@@ -214,7 +214,7 @@ onUnmounted(() => {
       <section class="application-intro">
         <div class="eyebrow"><span></span> PROFESSIONAL NETWORK</div>
         <h1>Become a KayaHomes <em>agent.</em></h1>
-        <p>Create a professional account, verify your email, and upload the documents supported by KayaHomes API.</p>
+        <p>This application creates a separate professional account; it does not convert an existing customer account. Verify your email and upload the documents supported by KayaHomes API.</p>
         <div class="demo-disclaimer"><strong>API-supported documents</strong><span>The API accepts a PRC ID and a government ID. Uploads are sent after email verification and login.</span></div>
       </section>
 
