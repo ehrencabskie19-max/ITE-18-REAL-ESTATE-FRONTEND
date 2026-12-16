@@ -329,8 +329,8 @@ async function createAndSubmitListing() {
   listingMessage.value = ''
   listingError.value = ''
   photoError.value = ''
-  if (photos.value.length < 1 && uploadedPhotoCount.value < 1) {
-    photoError.value = 'Add at least 1 photo before submitting this listing.'
+  if (photos.value.length < 3) {
+    photoError.value = 'Add at least 3 photos before submitting this listing.'
     return
   }
   if (!listingForm.barangayId) {
@@ -616,7 +616,7 @@ onUnmounted(clearPhotoPreviews)
           <label>Property photos (JPEG, PNG or WebP; up to 5 MB each)
             <input type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="listingBusy" @change="selectPhotos">
           </label>
-          <p class="form-help">At least 1 photo is required on the form (add more if required by review). {{ photos.length }} selected; {{ uploadedPhotoCount }} uploaded.</p>
+          <p class="form-help">At least 3 photos are required before submitting for review. {{ photos.length }} selected; {{ uploadedPhotoCount }} uploaded.</p>
           <div v-if="photoPreviews.length" class="photo-preview-grid" aria-label="Selected property photo previews">
             <figure v-for="(photo, index) in photoPreviews" :key="photo.url" class="photo-preview">
               <img :src="photo.url" :alt="`Selected photo ${index + 1}: ${photo.name}`">
