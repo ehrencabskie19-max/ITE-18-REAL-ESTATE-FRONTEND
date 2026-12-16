@@ -192,12 +192,21 @@ async function submitViewingRequest() {
       accountPhone.value = phone
       profilePhone.value = phone
     }
-    const scheduledAt = new Date(`${appointmentForm.preferred_date}T${appointmentForm.preferred_time}:00+08:00`).toISOString()
+    const timeParts = appointmentForm.preferred_time.split(':')
+    const normalizedTime = timeParts.length >= 2
+      ? `${timeParts[0]?.padStart(2, '0')}:${timeParts[1]?.padStart(2, '0')}:00`
+      : '09:00:00'
+    const scheduledDate = new Date(`${appointmentForm.preferred_date}T${normalizedTime}+08:00`)
+    if (Number.isNaN(scheduledDate.getTime())) {
+      appointmentError.value = 'Choose a valid viewing date and time.'
+      return
+    }
+    const scheduledAt = scheduledDate.toISOString()
     await api.bookViewing(selectedProperty.value.id, scheduledAt, appointmentForm.note.trim())
     appointmentSuccess.value = 'Your viewing request has been sent to the agent.'
     try {
-      const response = await api.getMineViewings({ limit: 100 })
-      myViewings.value = response.data
+      const response = await api.getMineViewings({ page: 1, limit: 100 })
+      myViewings.value = Array.isArray(response?.data) ? response.data : []
     } catch (error) {
       liveStatus.value = `Your viewing was sent, but the list could not refresh: ${apiErrorMessage(error)}`
     }
@@ -213,8 +222,8 @@ onMounted(async () => {
     api.getCurrentUser(),
     store.loadPublicData(),
     store.loadFavorites(),
-    api.getMineInquiries({ limit: 100 }),
-    api.getMineViewings({ limit: 100 })
+    api.getMineInquiries({ page: 1, limit: 100 }),
+    api.getMineViewings({ page: 1, limit: 100 })
   ])
   const errors: string[] = []
   if (userResult.status === 'fulfilled') {
@@ -228,21 +237,29 @@ onMounted(async () => {
   }
   if (propertiesResult.status === 'rejected') errors.push(apiErrorMessage(propertiesResult.reason))
   if (favoritesResult.status === 'rejected') errors.push(`Saved properties could not be loaded: ${apiErrorMessage(favoritesResult.reason)}`)
-  if (inquiriesResult.status === 'fulfilled') myInquiries.value = inquiriesResult.value.data
+  if (inquiriesResult.status === 'fulfilled') myInquiries.value = Array.isArray(inquiriesResult.value?.data) ? inquiriesResult.value.data : []
   else errors.push(`Your inquiries could not be loaded: ${apiErrorMessage(inquiriesResult.reason)}`)
-  if (viewingsResult.status === 'fulfilled') myViewings.value = viewingsResult.value.data
+  if (viewingsResult.status === 'fulfilled') myViewings.value = Array.isArray(viewingsResult.value?.data) ? viewingsResult.value.data : []
   else errors.push(`Your viewing requests could not be loaded: ${apiErrorMessage(viewingsResult.reason)}`)
   activityLoading.value = false
   liveStatus.value = errors.join(' ')
 })
 
-function formatDateTime(value: string) {
+function formatDateTime(value?: string | null) {
+  if (!value) return ''
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
-function formatStatus(status: string) {
-  return status.toLowerCase().replace(/_/g, ' ')
+function formatStatus(status?: string | null) {
+  return (status || '').toLowerCase().replace(/_/g, ' ')
+}
+
+function activityLocation(property?: { id?: number; addressLine?: string | null; barangay?: { name?: string | null } | null } | null) {
+  if (property?.addressLine?.trim()) return property.addressLine
+  if (property?.barangay?.name?.trim()) return property.barangay.name
+  const matched = property?.id ? store.properties.find(item => item.id === property.id) : undefined
+  return matched?.address_line || 'Location unavailable'
 }
 </script>
 
@@ -365,10 +382,10 @@ function formatStatus(status: string) {
         <p v-else-if="!myInquiries.length" class="empty-state">You haven’t sent any property inquiries yet.</p>
         <article v-for="inquiry in myInquiries" :key="inquiry.id" class="customer-activity-card">
           <div class="customer-activity-heading">
-            <strong>{{ inquiry.property.title }}</strong>
+            <strong>{{ inquiry.property?.title || 'Property listing' }}</strong>
             <span class="activity-status">{{ formatStatus(inquiry.inquiryStatus) }}</span>
           </div>
-          <small>{{ inquiry.property.addressLine || inquiry.property.barangay.name }} · {{ formatDateTime(inquiry.createdAt) }}</small>
+          <small>{{ activityLocation(inquiry.property) }} · {{ formatDateTime(inquiry.createdAt) }}</small>
           <p>{{ inquiry.message }}</p>
         </article>
       </section>
@@ -382,10 +399,10 @@ function formatStatus(status: string) {
         <p v-else-if="!myViewings.length" class="empty-state">You haven’t requested a viewing yet.</p>
         <article v-for="viewing in myViewings" :key="viewing.id" class="customer-activity-card">
           <div class="customer-activity-heading">
-            <strong>{{ viewing.property.title }}</strong>
+            <strong>{{ viewing.property?.title || 'Property listing' }}</strong>
             <span class="activity-status">{{ formatStatus(viewing.status) }}</span>
           </div>
-          <small>{{ viewing.property.addressLine || viewing.property.barangay.name }} · {{ formatDateTime(viewing.scheduledAt) }}</small>
+          <small>{{ activityLocation(viewing.property) }} · {{ formatDateTime(viewing.scheduledAt) }}</small>
           <p v-if="viewing.consumerNote">{{ viewing.consumerNote }}</p>
           <p v-if="viewing.cancellationReason" class="activity-note">Update: {{ viewing.cancellationReason }}</p>
         </article>

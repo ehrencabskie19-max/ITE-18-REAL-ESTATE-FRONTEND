@@ -165,25 +165,30 @@ function mapViewing(viewing: BackendViewing): ViewingAppointment {
     NO_SHOW: 'cancelled'
   }
   const scheduledAt = new Date(viewing.scheduledAt)
-  const date = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Manila',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  }).format(scheduledAt)
-  const time = new Intl.DateTimeFormat('en-PH', {
-    timeZone: 'Asia/Manila',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true
-  }).format(scheduledAt)
+  const validDate = !Number.isNaN(scheduledAt.getTime())
+  const date = validDate
+    ? new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Manila',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(scheduledAt)
+    : viewing.scheduledAt || ''
+  const time = validDate
+    ? new Intl.DateTimeFormat('en-PH', {
+        timeZone: 'Asia/Manila',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true
+      }).format(scheduledAt)
+    : ''
 
   return {
     id: viewing.id,
-    property_id: viewing.property.id,
-    name: viewing.consumer.fullName,
-    email: viewing.consumer.email,
-    phone: viewing.consumer.phone || '',
+    property_id: viewing.property?.id ?? 0,
+    name: viewing.consumer?.fullName || 'Customer',
+    email: viewing.consumer?.email || '',
+    phone: viewing.consumer?.phone || '',
     preferred_date: date,
     preferred_time: time,
     note: viewing.consumerNote || '',
@@ -195,7 +200,11 @@ function mapViewing(viewing: BackendViewing): ViewingAppointment {
 }
 
 function mapInquiries(inquiries: BackendInquiry[]) {
-  const uniqueUsers = new Map(inquiries.map(inquiry => [inquiry.user.id, inquiry.user]))
+  const uniqueUsers = new Map(
+    inquiries
+      .filter(inquiry => inquiry.user)
+      .map(inquiry => [inquiry.user.id, inquiry.user])
+  )
   store.users = [
     ...store.users.filter(user => user.role !== 'user'),
     ...[...uniqueUsers.values()].map(user => ({
@@ -211,11 +220,11 @@ function mapInquiries(inquiries: BackendInquiry[]) {
   ]
   store.inquiries = inquiries.map(inquiry => ({
     id: inquiry.id,
-    property_id: inquiry.property.id,
-    user_id: inquiry.user.id,
-    professional_id: inquiry.property.professional.id,
+    property_id: inquiry.property?.id ?? 0,
+    user_id: inquiry.user?.id ?? 0,
+    professional_id: inquiry.property?.professional?.id ?? 0,
     message: inquiry.message,
-    inquiry_status: mapInquiryStatus(inquiry.inquiryStatus),
+    inquiry_status: mapInquiryStatus(inquiry.inquiryStatus || 'NEW'),
     created_at: inquiry.createdAt,
     updated_at: inquiry.updatedAt
   }))
@@ -473,9 +482,9 @@ onMounted(async () => {
   try {
     const [userResponse, properties, inquiries, viewings, types, listingTypeOptions, provinceOptions] = await Promise.all([
       api.getCurrentUser(),
-      api.getMineProperties({ limit: 100 }),
-      api.getReceivedInquiries({ limit: 100 }),
-      api.getReceivedViewings({ limit: 100 }),
+      api.getMineProperties({ page: 1, limit: 100 }),
+      api.getReceivedInquiries({ page: 1, limit: 100 }),
+      api.getReceivedViewings({ page: 1, limit: 100 }),
       api.getPropertyTypes(),
       api.getListingTypes(),
       api.getProvinces()
