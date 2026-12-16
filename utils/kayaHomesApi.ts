@@ -459,7 +459,7 @@ export function useKayaHomesApi() {
       })
     },
     getAdminProperties(status = 'PENDING_REVIEW') {
-      return request<{ data: BackendProperty[]; total: number }>(`/admin/properties?status=${status}`, {
+      return request<{ data: BackendProperty[]; total: number }>(`/admin/properties${queryString({ page: 1, limit: 100, status })}`, {
         method: 'GET',
         authenticated: true
       })

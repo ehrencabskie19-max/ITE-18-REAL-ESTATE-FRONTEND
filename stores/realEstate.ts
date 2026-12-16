@@ -77,7 +77,8 @@ export type AgentApplication = {
 
 function mapPropertyStatus(code: string): Property['listing_status'] {
   const status = code.toLowerCase()
-  if (status === 'available' || status === 'sold' || status === 'rented' || status === 'draft'
+  if (status === 'active' || status === 'available') return 'available'
+  if (status === 'sold' || status === 'rented' || status === 'draft'
     || status === 'pending_review' || status === 'rejected' || status === 'inactive') return status
   return 'inactive'
 }

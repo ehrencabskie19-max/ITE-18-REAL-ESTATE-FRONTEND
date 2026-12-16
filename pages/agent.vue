@@ -43,9 +43,13 @@ const photos = ref<File[]>([])
 const photoPreviews = ref<Array<{ name: string; url: string }>>([])
 const photoError = ref('')
 const listingMessage = ref('')
+const listingError = ref('')
 const listingBusy = ref(false)
 const draftPropertyId = ref<number | null>(null)
 const uploadedPhotoCount = ref(0)
+const draftActionBusy = reactive<Record<number, boolean>>({})
+const draftActionErrors = reactive<Record<number, string>>({})
+const draftActionMessages = reactive<Record<number, string>>({})
 const listingForm = reactive({
   title: '',
   description: '',
@@ -68,6 +72,14 @@ function listingImage(propertyId: number) {
     .sort((a, b) => a.display_order - b.display_order)[0]?.image_url || ''
 }
 
+function listingImageCount(propertyId: number) {
+  return store.propertyImages.filter(image => image.property_id === propertyId).length
+}
+
+function canSubmitDraft(status: Property['listing_status']) {
+  return status === 'draft' || status === 'rejected'
+}
+
 function formatPrice(price: number) {
   return new Intl.NumberFormat('en-PH', {
     style: 'currency',
@@ -82,7 +94,8 @@ function userFromResponse(response: AuthenticatedUserResponse) {
 
 function mapPropertyStatus(code: string): Property['listing_status'] {
   const status = code.toLowerCase()
-  if (status === 'available' || status === 'sold' || status === 'rented' || status === 'draft'
+  if (status === 'active' || status === 'available') return 'available'
+  if (status === 'sold' || status === 'rented' || status === 'draft'
     || status === 'pending_review' || status === 'rejected' || status === 'inactive') return status
   return 'inactive'
 }
@@ -237,27 +250,52 @@ function clearPhotoPreviews() {
   photoPreviews.value = []
 }
 
+function validatePhotoFiles(files: File[]) {
+  const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
+  const invalidFile = files.find(file => !allowedTypes.has(file.type) || file.size > 5 * 1024 * 1024)
+  if (!invalidFile) return ''
+  return invalidFile.size > 5 * 1024 * 1024
+    ? `${invalidFile.name} exceeds the 5 MB limit.`
+    : `${invalidFile.name} is not a JPEG, PNG, or WebP image.`
+}
+
 function selectPhotos(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files || [])
-  const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
-  const invalidFile = files.find(file => !allowedTypes.has(file.type) || file.size > 5 * 1024 * 1024)
-  clearPhotoPreviews()
-  if (invalidFile) {
-    photos.value = []
-    photoError.value = invalidFile.size > 5 * 1024 * 1024
-      ? `${invalidFile.name} exceeds the 5 MB limit.`
-      : `${invalidFile.name} is not a JPEG, PNG, or WebP image.`
+  if (!files.length) return
+
+  const validationError = validatePhotoFiles(files)
+  if (validationError) {
+    if (draftPropertyId.value === null) {
+      clearPhotoPreviews()
+      photos.value = []
+    }
+    photoError.value = validationError
     input.value = ''
     return
   }
-  photos.value = files
-  photoPreviews.value = files.map(file => ({
-    name: file.name,
-    url: URL.createObjectURL(file)
-  }))
+
+  if (draftPropertyId.value === null) {
+    clearPhotoPreviews()
+    photos.value = files
+    photoPreviews.value = files.map(file => ({
+      name: file.name,
+      url: URL.createObjectURL(file)
+    }))
+  } else {
+    photos.value = [...photos.value, ...files]
+    photoPreviews.value = [
+      ...photoPreviews.value,
+      ...files.map(file => ({
+        name: file.name,
+        url: URL.createObjectURL(file)
+      }))
+    ]
+  }
+
   photoError.value = ''
   listingMessage.value = ''
+  listingError.value = ''
   input.value = ''
 }
 
@@ -282,19 +320,21 @@ function resetListingForm() {
   photos.value = []
   clearPhotoPreviews()
   photoError.value = ''
+  listingError.value = ''
   draftPropertyId.value = null
   uploadedPhotoCount.value = 0
 }
 
 async function createAndSubmitListing() {
   listingMessage.value = ''
+  listingError.value = ''
   photoError.value = ''
-  if (photos.value.length < 1) {
+  if (photos.value.length < 1 && uploadedPhotoCount.value < 1) {
     photoError.value = 'Add at least 1 photo before submitting this listing.'
     return
   }
   if (!listingForm.barangayId) {
-    liveStatus.value = 'Select a province, city/municipality, and barangay.'
+    listingError.value = 'Select a province, city/municipality, and barangay.'
     return
   }
 
@@ -330,7 +370,7 @@ async function createAndSubmitListing() {
     }
 
     await api.submitProperty(draftPropertyId.value)
-    listingMessage.value = 'Listing submitted for review.'
+    listingMessage.value = 'Listing submitted for admin review.'
     resetListingForm()
     try {
       await refreshMyProperties()
@@ -338,9 +378,58 @@ async function createAndSubmitListing() {
       liveStatus.value = `Listing submitted, but your portfolio could not refresh: ${apiErrorMessage(error)}`
     }
   } catch (error) {
-    liveStatus.value = apiErrorMessage(error)
+    const message = apiErrorMessage(error)
+    listingError.value = draftPropertyId.value !== null
+      ? `Draft #${draftPropertyId.value} was saved, but submission could not complete: ${message}`
+      : message
+    if (draftPropertyId.value !== null) {
+      await refreshMyProperties().catch(() => {})
+    }
   } finally {
     listingBusy.value = false
+  }
+}
+
+async function uploadDraftPhotos(propertyId: number, event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  if (!files.length) return
+
+  delete draftActionErrors[propertyId]
+  delete draftActionMessages[propertyId]
+  const validationError = validatePhotoFiles(files)
+  if (validationError) {
+    draftActionErrors[propertyId] = validationError
+    return
+  }
+
+  draftActionBusy[propertyId] = true
+  try {
+    for (const file of files) {
+      await api.uploadPropertyImage(propertyId, file)
+    }
+    await refreshMyProperties()
+    draftActionMessages[propertyId] = `${files.length} photo${files.length === 1 ? '' : 's'} uploaded.`
+  } catch (error) {
+    draftActionErrors[propertyId] = apiErrorMessage(error)
+  } finally {
+    draftActionBusy[propertyId] = false
+  }
+}
+
+async function submitExistingListing(propertyId: number) {
+  delete draftActionErrors[propertyId]
+  delete draftActionMessages[propertyId]
+  draftActionBusy[propertyId] = true
+  try {
+    await api.submitProperty(propertyId)
+    await refreshMyProperties()
+    draftActionMessages[propertyId] = 'Submitted for admin review.'
+  } catch (error) {
+    draftActionErrors[propertyId] = apiErrorMessage(error)
+  } finally {
+    draftActionBusy[propertyId] = false
   }
 }
 
@@ -440,14 +529,26 @@ onUnmounted(clearPhotoPreviews)
           <div class="listing-details">
             <div class="listing-title-line">
               <strong>{{ property.title }}</strong>
-              <span class="listing-status" :class="`status-${property.listing_status}`">{{ property.listing_status }}</span>
+              <span class="listing-status" :class="`status-${property.listing_status}`">{{ property.listing_status.replace('_', ' ') }}</span>
             </div>
             <small>{{ property.listing_type === 'sale' ? 'For sale' : 'For rent' }} · {{ property.property_type }} · {{ property.address_line }}</small>
             <span class="listing-features">
               <span v-if="property.bedrooms">{{ property.bedrooms }} beds</span>
               <span v-if="property.bathrooms">{{ property.bathrooms }} baths</span>
               <span>{{ property.floor_area || property.lot_area }} m²</span>
+              <span>{{ listingImageCount(property.id) }} {{ listingImageCount(property.id) === 1 ? 'photo' : 'photos' }}</span>
             </span>
+            <div v-if="canSubmitDraft(property.listing_status)" class="draft-actions">
+              <label class="draft-upload-label" :class="{ disabled: draftActionBusy[property.id] }">
+                <span>Add photos</span>
+                <input type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="draftActionBusy[property.id]" @change="uploadDraftPhotos(property.id, $event)">
+              </label>
+              <button class="draft-submit-btn" type="button" :disabled="draftActionBusy[property.id]" @click="submitExistingListing(property.id)">
+                {{ draftActionBusy[property.id] ? 'Working…' : 'Submit for review' }}
+              </button>
+            </div>
+            <p v-if="draftActionErrors[property.id]" class="form-error" role="alert">{{ draftActionErrors[property.id] }}</p>
+            <p v-if="draftActionMessages[property.id]" class="form-success" role="status">{{ draftActionMessages[property.id] }}</p>
           </div>
           <span class="listing-price">{{ formatPrice(property.price) }}<small v-if="property.listing_type === 'rent'"> / month</small></span>
         </article>
@@ -509,13 +610,13 @@ onUnmounted(clearPhotoPreviews)
               </select>
             </label>
             <label>Address (optional)
-              <input v-model.trim="listingForm.addressLine" maxlength="255">
+              <input v-model.trim="listingForm.addressLine" maxlength="150">
             </label>
           </div>
           <label>Property photos (JPEG, PNG or WebP; up to 5 MB each)
-            <input type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="draftPropertyId !== null" @change="selectPhotos">
+            <input type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="listingBusy" @change="selectPhotos">
           </label>
-          <p class="form-help">At least 1 photo is required. {{ photos.length }} selected; {{ uploadedPhotoCount }} uploaded.</p>
+          <p class="form-help">At least 1 photo is required on the form (add more if required by review). {{ photos.length }} selected; {{ uploadedPhotoCount }} uploaded.</p>
           <div v-if="photoPreviews.length" class="photo-preview-grid" aria-label="Selected property photo previews">
             <figure v-for="(photo, index) in photoPreviews" :key="photo.url" class="photo-preview">
               <img :src="photo.url" :alt="`Selected photo ${index + 1}: ${photo.name}`">
@@ -526,8 +627,9 @@ onUnmounted(clearPhotoPreviews)
             </figure>
           </div>
           <p v-if="photoError" class="form-error" role="alert">{{ photoError }}</p>
+          <p v-if="listingError" class="form-error" role="alert">{{ listingError }}</p>
           <p v-if="listingMessage" class="form-success" role="status">{{ listingMessage }}</p>
-          <p v-if="draftPropertyId !== null" class="form-help">Draft #{{ draftPropertyId }} is saved. Upload progress is retained if an image upload fails; retry to continue.</p>
+          <p v-if="draftPropertyId !== null" class="form-help">Draft #{{ draftPropertyId }} is saved. You can add more photos if needed and retry submission.</p>
           <button class="submit-listing" type="submit" :disabled="listingBusy">
             {{ listingBusy ? 'Uploading and submitting…' : draftPropertyId !== null ? 'Retry and submit listing' : 'Create draft and submit for review' }}
           </button>
@@ -580,7 +682,7 @@ onUnmounted(clearPhotoPreviews)
 .agent-main{width:min(980px,90%);margin:0 auto;padding:42px 0 64px}
 .welcome{display:flex;align-items:end;justify-content:space-between;gap:20px;margin-bottom:22px}.eyebrow{color:var(--green);font-size:9px;font-weight:700;letter-spacing:1.4px}.welcome h1{margin:6px 0;font-size:36px}.welcome p{margin:0;color:#59635c;font-size:12px}.appointment-controls select,.appointment-controls input{min-width:190px;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:11px}
 .summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:22px}.summary-grid article{display:grid;gap:8px;padding:16px;border:1px solid var(--line);background:#fff}.summary-grid span{color:var(--muted);font-size:10px}.summary-grid strong{font-size:22px}
-.agent-panel{margin-bottom:18px;padding:22px;border:1px solid var(--line);background:#fff}.panel-heading{margin-bottom:14px}.panel-heading h2{margin:5px 0 0;font-size:18px}.empty-state{margin:0;color:var(--muted);font-size:11px}.listing-row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:13px 0;border-top:1px solid var(--line)}.listing-row>div,.activity-heading>div{display:grid;gap:5px}.listing-row strong,.activity-heading strong{font-size:12px}.listing-row small,.activity-heading small{color:var(--muted);font-size:10px}.listing-image{width:78px;height:68px;flex:none;object-fit:cover}.listing-details{flex:1;min-width:0}.listing-title-line{display:flex;align-items:center;gap:9px}.listing-status{padding:4px 7px;background:#edf5ef;color:#246c36;font-size:8px;font-weight:700;text-transform:capitalize}.listing-status.status-sold,.listing-status.status-rented{background:#f4f1e9;color:#6d5b37}.listing-features{display:flex;gap:9px;color:var(--muted);font-size:9px}.listing-price{font-size:11px;font-weight:700;white-space:nowrap}.listing-price small{font-size:9px;font-weight:400}
+.agent-panel{margin-bottom:18px;padding:22px;border:1px solid var(--line);background:#fff}.panel-heading{margin-bottom:14px}.panel-heading h2{margin:5px 0 0;font-size:18px}.empty-state{margin:0;color:var(--muted);font-size:11px}.listing-row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:13px 0;border-top:1px solid var(--line)}.listing-row>div,.activity-heading>div{display:grid;gap:5px}.listing-row strong,.activity-heading strong{font-size:12px}.listing-row small,.activity-heading small{color:var(--muted);font-size:10px}.listing-image{width:78px;height:68px;flex:none;object-fit:cover}.listing-details{flex:1;min-width:0}.listing-title-line{display:flex;align-items:center;gap:9px}.listing-status{padding:4px 7px;background:#edf5ef;color:#246c36;font-size:8px;font-weight:700;text-transform:capitalize}.listing-status.status-sold,.listing-status.status-rented,.listing-status.status-pending_review{background:#f4f1e9;color:#6d5b37}.listing-status.status-draft{background:#eef2f6;color:#334e68}.listing-status.status-rejected{background:#fff0f0;color:#a72b2b}.listing-features{display:flex;flex-wrap:wrap;gap:9px;color:var(--muted);font-size:9px}.draft-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px}.draft-upload-label{position:relative;display:inline-flex;align-items:center;padding:6px 10px;border:1px solid var(--line);background:#fff;color:var(--green);font-size:10px;font-weight:700;cursor:pointer}.draft-upload-label.disabled{opacity:.6;cursor:wait}.draft-upload-label input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.draft-submit-btn{border:0;padding:7px 11px;background:var(--green);color:#fff;font-size:10px;font-weight:700;cursor:pointer}.draft-submit-btn:disabled{opacity:.6;cursor:wait}.listing-price{font-size:11px;font-weight:700;white-space:nowrap}.listing-price small{font-size:9px;font-weight:400}
 .activity-card{padding:14px 0;border-top:1px solid var(--line)}.activity-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.activity-card p{color:#4e5752;font-size:11px;line-height:1.6}.status{padding:6px 8px;background:#f4f1e9;color:#6d5b37;font-size:9px;text-transform:capitalize}.appointment-controls{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.appointment-controls label{display:grid;gap:5px;color:var(--muted);font-size:9px;font-weight:700}.appointment-controls button{border:0;padding:10px 12px;background:var(--green);color:#fff;font-size:10px;font-weight:700}
 .listing-form{display:grid;gap:12px}.listing-form>label,.listing-form .form-grid>label{display:grid;gap:6px;color:var(--muted);font-size:10px;font-weight:700}.listing-form input,.listing-form textarea,.listing-form select{width:100%;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:12px}.listing-form input[type=file]{padding:8px}.photo-preview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}.photo-preview{min-width:0;margin:0;border:1px solid var(--line);background:#fff}.photo-preview img{display:block;width:100%;height:90px;object-fit:cover}.photo-preview figcaption{display:grid;gap:4px;padding:7px;color:var(--muted);font-size:9px}.photo-preview figcaption>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.photo-preview figcaption small{color:#246c36}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-help{margin:0;color:var(--muted);font-size:10px;line-height:1.5}.form-error{margin:0;color:#9a342d;font-size:11px}.form-success{margin:0;color:#246c36;font-size:11px}.submit-listing{justify-self:start;border:0;padding:11px 15px;background:var(--green);color:#fff;font-size:11px;font-weight:700;cursor:pointer}.submit-listing:disabled{opacity:.6;cursor:wait}
 @media(max-width:640px){.agent-header{min-height:0;padding:12px 5%;align-items:flex-start;flex-direction:column;gap:10px}.agent-header nav{width:100%;justify-content:flex-start;gap:4px}.agent-header nav a{padding:9px 10px;font-size:14px}.agent-main{width:92%;padding:30px 0 48px}.welcome{align-items:stretch;flex-direction:column}.welcome h1{font-size:30px}.summary-grid{grid-template-columns:1fr}.agent-panel{padding:17px}.activity-heading,.listing-row{align-items:flex-start;flex-direction:column}.listing-row{gap:9px}.listing-image{width:100%;height:160px}.listing-price{padding-top:2px}.form-grid{grid-template-columns:1fr}}
