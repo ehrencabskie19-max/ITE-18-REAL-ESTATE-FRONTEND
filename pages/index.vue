@@ -11,9 +11,6 @@ const error = ref('')
 const success = ref('')
 const viewMode = ref<'list' | 'map'>('list')
 const agentQuery = ref('')
-const sellDialogOpen = ref(false)
-const sellSubmitted = ref(false)
-const sellForm = reactive({ name: '', email: '', phone: '', city: '', propertyType: 'house', details: '' })
 const accountDialogOpen = ref(false)
 const listingAccountPending = ref(false)
 const isAuthenticated = ref(false)
@@ -144,21 +141,41 @@ async function toggleBackendFavorite(propertyId: number) {
   }
 }
 
-function showSellDialog() {
-  sellSubmitted.value = false
-  sellForm.name = ''
-  sellForm.email = ''
-  sellForm.phone = ''
-  sellForm.city = ''
-  sellForm.propertyType = 'house'
-  sellForm.details = ''
-  showAccountDialog('login', true)
+async function continueToListing() {
+  const response = await api.getCurrentUser()
+  const user = 'user' in response ? response.user : response
+  const role = user.role
+  isAuthenticated.value = true
+  currentUserRole.value = role
+  accountDialogOpen.value = false
+  listingAccountPending.value = false
+
+  if (role !== 'PROFESSIONAL') {
+    accountSessionStatus.value = 'You are signed in, but only professional accounts can publish listings. Use Become an Agent in the navigation to apply.'
+    return
+  }
+
+  accountSessionStatus.value = ''
+  await navigateTo('/agent')
+}
+
+async function showSellDialog() {
+  if (!api.hasAccessToken()) {
+    showAccountDialog('login', true)
+    return
+  }
+
+  try {
+    await continueToListing()
+  } catch (error) {
+    accountSessionStatus.value = `Your account could not be verified, so we couldn't continue to listing. ${apiErrorMessage(error)}`
+  }
 }
 
 function showAccountDialog(mode: 'login' | 'register' = 'login', forListing = false) {
   listingAccountPending.value = forListing
   accountMode.value = mode
-  accountRole.value = 'customer'
+  accountRole.value = forListing ? 'agent' : 'customer'
   accountForm.name = ''
   accountForm.email = ''
   accountForm.password = ''
@@ -217,8 +234,15 @@ async function submitAccount() {
       accountTwoFactorPending.value = false
       accountTwoFactorRole.value = null
       accountCode.value = ''
+      if (listingAccountPending.value) {
+        await continueToListing()
+        return
+      }
       accountDialogOpen.value = false
-      await navigateTo(role === 'ADMIN' ? '/dashboard' : role === 'PROFESSIONAL' ? '/agent' : '/customer')
+      currentUserRole.value = role
+      isAuthenticated.value = true
+      const destination = role === 'ADMIN' ? '/dashboard' : role === 'PROFESSIONAL' ? '/agent' : '/customer'
+      await navigateTo(destination)
     } catch (error) {
       accountStatusKind.value = 'error'
       accountStatus.value = apiErrorMessage(error)
@@ -248,13 +272,6 @@ async function submitAccount() {
   if (accountMode.value === 'register' && accountForm.password !== accountForm.confirmPassword) {
     accountStatusKind.value = 'error'
     accountStatus.value = 'Passwords do not match.'
-    return
-  }
-  if (listingAccountPending.value) {
-    if (accountMode.value === 'register') sellForm.name = accountForm.name.trim()
-    sellForm.email = accountForm.email.trim()
-    closeAccountDialog()
-    sellDialogOpen.value = true
     return
   }
   if (accountMode.value === 'register') {
@@ -291,12 +308,19 @@ async function submitAccount() {
     }
 
     const role = response.user?.role || (accountRole.value === 'agent' ? 'PROFESSIONAL' : accountRole.value === 'admin' ? 'ADMIN' : 'CONSUMER')
+    if (listingAccountPending.value) {
+      await continueToListing()
+      return
+    }
+
     const destinations = {
       CONSUMER: '/customer',
       PROFESSIONAL: '/agent',
       ADMIN: '/dashboard'
     } as const
     accountDialogOpen.value = false
+    currentUserRole.value = role
+    isAuthenticated.value = true
     await navigateTo(destinations[role])
   } catch (error) {
     accountStatusKind.value = 'error'
@@ -330,10 +354,6 @@ async function resendAccountVerificationCode() {
     accountStatusKind.value = 'error'
     accountStatus.value = apiErrorMessage(error)
   }
-}
-
-function submitSellRequest() {
-  sellSubmitted.value = true
 }
 
 function estimateMortgage(property: Property) {
@@ -530,7 +550,7 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
           <button v-if="!accountVerificationPending && !accountTwoFactorPending && !listingAccountPending && accountMode === 'login' && accountRole === 'customer'" class="account-action-secondary" type="button" @click="startAccountVerification">Enter email verification code</button>
           <button v-if="accountVerificationPending" class="account-action-secondary" type="button" @click="resendAccountVerificationCode">Resend code</button>
         </form>
-        <small class="account-note">{{ listingAccountPending ? 'Demo only: credentials are not verified and no account is created.' : accountVerificationPending ? 'Check your inbox, including spam, for the verification code.' : accountTwoFactorPending ? 'Use the authenticator code or backup code configured for this admin account.' : 'Customer accounts are verified through KayaHomes API before login.' }} <NuxtLink to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
+        <small class="account-note">{{ listingAccountPending ? 'Publishing a listing requires a professional account.' : accountVerificationPending ? 'Check your inbox, including spam, for the verification code.' : accountTwoFactorPending ? 'Use the authenticator code or backup code configured for this admin account.' : 'Customer accounts are verified through KayaHomes API before login.' }} <NuxtLink to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
       </section>
     </div>
 
@@ -542,25 +562,7 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
       </section>
     </div>
 
-    <div v-if="sellDialogOpen" class="modal-backdrop" @click.self="sellDialogOpen = false">
-            <section class="inquiry-modal sell-modal" role="dialog" aria-modal="true" aria-label="List your property">
-              <button class="modal-close" aria-label="Close property listing request" @click="sellDialogOpen = false">×</button>
-              <div class="eyebrow"><span></span> SELL WITH THE NETWORK</div><h2>List your <em>property.</em></h2>
-              <p class="form-intro">Share the basics and a local professional can follow up. This demo keeps the request in this browser only.</p>
-              <form v-if="!sellSubmitted" @submit.prevent="submitSellRequest">
-                <label for="seller-name">Full name *</label><input id="seller-name" v-model="sellForm.name" required autocomplete="name">
-                <label for="seller-email">Email *</label><input id="seller-email" v-model="sellForm.email" required type="email" autocomplete="email">
-                <label for="seller-phone">Contact number *</label><input id="seller-phone" v-model="sellForm.phone" required type="tel" autocomplete="tel">
-                <label for="seller-city">City / municipality *</label><select id="seller-city" v-model="sellForm.city" required><option disabled value="">Choose a location</option><option v-for="city in store.citiesMunicipalities" :key="city.id">{{ city.name }}</option></select>
-                <label for="seller-type">Property type</label><select id="seller-type" v-model="sellForm.propertyType"><option value="house">House</option><option value="condo">Condominium</option><option value="apartment">Apartment</option><option value="lot">Lot / Land</option></select>
-                <label for="seller-details">Property details</label><textarea id="seller-details" v-model="sellForm.details" rows="3" placeholder="Approximate size, asking price, and anything an agent should know"></textarea>
-                <button class="btn-primary full-btn" type="submit">Request listing support ↗</button>
-              </form>
-              <p v-else class="form-success" role="status">Request recorded for this demo. No listing has been published or sent to an agent.</p>
-            </section>
-        </div>
-
-        <div v-if="inquiryProperty" class="modal-backdrop" @click.self="inquiryProperty = null">
+    <div v-if="inquiryProperty" class="modal-backdrop" @click.self="inquiryProperty = null">
       <section class="inquiry-modal" role="dialog" aria-modal="true" aria-label="Property inquiry form">
         <button class="modal-close" aria-label="Close inquiry form" @click="inquiryProperty = null">×</button>
         <div class="eyebrow"><span></span> LET'S TALK PROPERTY</div><h2>Make an <em>inquiry.</em></h2><p class="form-intro">About: {{ inquiryProperty.title }}</p>
