@@ -527,8 +527,8 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
           </template>
           <p v-if="accountStatus" class="account-status" :class="{ error: accountStatusKind === 'error' }" role="status">{{ accountStatus }}</p>
           <button class="btn-primary full-btn" type="submit">{{ accountVerificationPending ? 'Verify email' : accountTwoFactorPending ? 'Verify code and log in' : accountMode === 'login' ? 'Log in' : 'Create account' }} <span>↗</span></button>
-          <button v-if="!accountVerificationPending && !accountTwoFactorPending && !listingAccountPending && accountMode === 'login' && accountRole === 'customer'" class="text-link" type="button" @click="startAccountVerification">Enter email verification code</button>
-          <button v-if="accountVerificationPending" class="text-link" type="button" @click="resendAccountVerificationCode">Resend code</button>
+          <button v-if="!accountVerificationPending && !accountTwoFactorPending && !listingAccountPending && accountMode === 'login' && accountRole === 'customer'" class="account-action-secondary" type="button" @click="startAccountVerification">Enter email verification code</button>
+          <button v-if="accountVerificationPending" class="account-action-secondary" type="button" @click="resendAccountVerificationCode">Resend code</button>
         </form>
         <small class="account-note">{{ listingAccountPending ? 'Demo only: credentials are not verified and no account is created.' : accountVerificationPending ? 'Check your inbox, including spam, for the verification code.' : accountTwoFactorPending ? 'Use the authenticator code or backup code configured for this admin account.' : 'Customer accounts are verified through KayaHomes API before login.' }} <NuxtLink to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
       </section>
