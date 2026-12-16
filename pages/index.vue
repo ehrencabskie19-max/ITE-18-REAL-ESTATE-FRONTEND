@@ -302,14 +302,11 @@ async function submitAccount() {
         email: accountForm.email.trim().toLowerCase(),
         password: accountForm.password
       }
-      if (accountRole.value === 'admin') await api.registerAdmin(registration)
-      else await api.registerConsumer(registration)
+      await api.registerConsumer(registration)
       accountStatusKind.value = 'info'
       accountVerificationPending.value = true
       accountVerificationCode.value = ''
-      accountStatus.value = accountRole.value === 'admin'
-        ? `A verification code was sent to ${accountForm.email.trim()}. Admin access requires backend approval after email verification.`
-        : `A verification code was sent to ${accountForm.email.trim()}. Verify your email before logging in.`
+      accountStatus.value = `A verification code was sent to ${accountForm.email.trim()}. Verify your email before logging in.`
     } catch (error) {
       accountStatusKind.value = 'error'
       accountStatus.value = apiErrorMessage(error)
@@ -535,7 +532,7 @@ watch(() => route.query.auth, (authReason) => {
         <p v-if="listingAccountPending" class="form-intro">Sign in or register before sharing your property details with the listing network.</p>
         <div v-if="!accountVerificationPending && !accountTwoFactorPending" class="account-tabs" role="tablist" aria-label="Choose login or registration">
           <button type="button" role="tab" :aria-selected="accountMode === 'login'" :class="{ active: accountMode === 'login' }" @click="accountMode = 'login'; accountStatus = ''">Log in</button>
-          <button type="button" role="tab" :aria-selected="accountMode === 'register'" :class="{ active: accountMode === 'register' }" @click="accountMode = 'register'; accountStatus = ''">Register</button>
+          <button type="button" role="tab" :aria-selected="accountMode === 'register'" :class="{ active: accountMode === 'register' }" @click="accountMode = 'register'; accountRole = 'customer'; accountStatus = ''">Register</button>
         </div>
         <form @submit.prevent="submitAccount">
           <template v-if="accountVerificationPending">
@@ -555,12 +552,10 @@ watch(() => route.query.auth, (authReason) => {
             <select id="register-account-role" v-model="accountRole">
               <option value="customer">Customer</option>
               <option value="agent">Agent / Professional</option>
-              <option value="admin">Admin</option>
             </select>
-            <template v-if="accountRole === 'customer' || accountRole === 'admin'">
+            <template v-if="accountRole === 'customer'">
               <label for="account-name">Full name</label>
               <input id="account-name" v-model="accountForm.name" required autocomplete="name" placeholder="Your full name">
-              <p v-if="accountRole === 'admin'" class="form-intro">The backend must approve the requested Admin role before it grants Admin access.</p>
             </template>
             <template v-else>
               <p class="form-intro">Agent accounts have a separate application with professional details and ID uploads.</p>
@@ -575,7 +570,7 @@ watch(() => route.query.auth, (authReason) => {
               <option value="admin">Admin</option>
             </select>
           </template>
-          <template v-if="!accountVerificationPending && !accountTwoFactorPending && (accountMode === 'login' || accountRole === 'customer' || accountRole === 'admin')">
+          <template v-if="!accountVerificationPending && !accountTwoFactorPending && (accountMode === 'login' || accountRole === 'customer')">
             <label for="account-email">Email address</label>
             <input id="account-email" v-model="accountForm.email" required type="email" autocomplete="email" placeholder="you@example.com">
             <label for="account-password">Password</label>
@@ -592,11 +587,11 @@ watch(() => route.query.auth, (authReason) => {
             </template>
           </template>
           <p v-if="accountStatus" class="account-status" :class="{ error: accountStatusKind === 'error' }" role="status">{{ accountStatus }}</p>
-          <button v-if="accountVerificationPending || accountTwoFactorPending || accountMode === 'login' || accountRole === 'customer' || accountRole === 'admin'" class="btn-primary full-btn" type="submit">{{ accountVerificationPending ? 'Verify email' : accountTwoFactorPending ? 'Verify code and log in' : accountMode === 'login' ? 'Log in' : accountRole === 'admin' ? 'Request Admin account' : 'Create account' }} <span>↗</span></button>
+          <button v-if="accountVerificationPending || accountTwoFactorPending || accountMode === 'login' || accountRole === 'customer'" class="btn-primary full-btn" type="submit">{{ accountVerificationPending ? 'Verify email' : accountTwoFactorPending ? 'Verify code and log in' : accountMode === 'login' ? 'Log in' : 'Create account' }} <span>↗</span></button>
           <button v-if="!accountVerificationPending && !accountTwoFactorPending && !listingAccountPending && accountMode === 'login' && accountRole === 'customer'" class="account-action-secondary" type="button" @click="startAccountVerification">Enter email verification code</button>
           <button v-if="accountVerificationPending" class="account-action-secondary" type="button" @click="resendAccountVerificationCode">Resend code</button>
         </form>
-        <small class="account-note">{{ listingAccountPending ? 'Publishing a listing requires a professional account.' : accountVerificationPending ? 'Check your inbox, including spam, for the verification code.' : accountTwoFactorPending ? 'Use the authenticator code or backup code configured for this admin account.' : accountMode === 'register' && accountRole === 'admin' ? 'Admin access is granted only if the backend approves the registration request.' : 'Customer accounts are verified through KayaHomes API before login.' }} <NuxtLink v-if="accountMode !== 'register' || accountRole === 'customer'" to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
+        <small class="account-note">{{ listingAccountPending ? 'Publishing a listing requires a professional account.' : accountVerificationPending ? 'Check your inbox, including spam, for the verification code.' : accountTwoFactorPending ? 'Use the authenticator code or backup code configured for this admin account.' : 'Customer accounts are verified through KayaHomes API before login.' }} <NuxtLink v-if="accountMode !== 'register' || accountRole === 'customer'" to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
       </section>
     </div>
 
