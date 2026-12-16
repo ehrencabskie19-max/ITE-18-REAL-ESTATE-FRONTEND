@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRealEstateStore, type AgentApplication, type ViewingAppointment } from '../stores/realEstate'
+import { useRealEstateStore, type AgentApplication } from '../stores/realEstate'
 import { apiErrorMessage, useKayaHomesApi, type AdminProfessionalDocument } from '../utils/kayaHomesApi'
 
 useHead({ title: 'Admin Dashboard | KayaHomes' })
+definePageMeta({ middleware: 'auth', requiredRole: 'ADMIN' })
 
 const store = useRealEstateStore()
 const api = useKayaHomesApi()
 const liveStatus = ref('')
 const pendingProperties = ref<Array<Record<string, any>>>([])
-const applicationFilter = ref<'all' | 'pending' | 'approved' | 'rejected' | 'needs_revision'>('all')
+const applicationFilter = ref<'all' | 'pending' | 'approved' | 'rejected'>('all')
 const professionalReasons = reactive<Record<number, string>>({})
 const propertyReasons = reactive<Record<number, string>>({})
 const documentRejectionReasons = reactive<Record<number, string>>({})
@@ -23,10 +24,10 @@ const applications = computed(() => {
     : items.filter(application => application.status === applicationFilter.value)
 })
 
-async function reviewApplication(application: AgentApplication, status: 'approved' | 'rejected' | 'needs_revision') {
+async function reviewApplication(application: AgentApplication, status: 'approved' | 'rejected') {
   const reason = professionalReasons[application.id]?.trim() || ''
-  if (status !== 'approved' && reason.length < 5) {
-    liveStatus.value = 'Enter a rejection or revision reason with at least 5 characters.'
+  if (status === 'rejected' && reason.length < 5) {
+    liveStatus.value = 'Enter a rejection reason with at least 5 characters.'
     return
   }
   if (status === 'approved' && !isProfessionalApprovalReady(application.id)) {
@@ -36,7 +37,8 @@ async function reviewApplication(application: AgentApplication, status: 'approve
 
   try {
     await api.reviewAdminProfessional(application.id, status === 'approved' ? 'VERIFIED' : 'REJECTED', reason)
-    store.reviewAgentApplication(application.id, status, reason)
+    application.status = status
+    application.reason = reason
     delete professionalReasons[application.id]
   } catch (error) {
     liveStatus.value = apiErrorMessage(error)
@@ -74,10 +76,6 @@ async function reviewDocument(document: AdminProfessionalDocument, status: 'VERI
   } catch (error) {
     liveStatus.value = apiErrorMessage(error)
   }
-}
-
-function updateAppointment(appointment: ViewingAppointment, status: ViewingAppointment['status']) {
-  store.updateViewingAppointment(appointment.id, status, appointment.agent_note)
 }
 
 function logout() {
@@ -183,7 +181,6 @@ onMounted(async () => {
             <option value="pending">Pending</option>
             <option value="approved">Approved</option>
             <option value="rejected">Rejected</option>
-            <option value="needs_revision">Needs revision</option>
           </select>
         </div>
 
@@ -235,14 +232,13 @@ onMounted(async () => {
           </template>
           <p v-else class="existing-reason">No documents have been submitted for review.</p>
 
-          <div v-if="application.status === 'pending' || application.status === 'needs_revision'" class="review-controls">
+          <div v-if="application.status === 'pending'" class="review-controls">
             <label>
               {{ isProfessionalApprovalReady(application.id) ? 'Review note' : 'Review note (approve required documents first)' }}
-              <textarea v-model="professionalReasons[application.id]" rows="2" placeholder="Required for rejection or revision; at least 5 characters"></textarea>
+              <textarea v-model="professionalReasons[application.id]" rows="2" placeholder="Required for rejection; at least 5 characters"></textarea>
             </label>
             <div class="review-actions">
               <button type="button" class="approve" :disabled="!isProfessionalApprovalReady(application.id)" @click="reviewApplication(application, 'approved')">Approve</button>
-              <button type="button" class="revision" @click="reviewApplication(application, 'needs_revision')">Request revision</button>
               <button type="button" class="reject" @click="reviewApplication(application, 'rejected')">Reject</button>
             </div>
           </div>
@@ -274,37 +270,6 @@ onMounted(async () => {
         </article>
       </section>
 
-      <section class="dashboard-panel">
-        <div class="panel-heading">
-          <h2>Viewing appointments</h2>
-          <span>{{ store.viewingAppointments.length }} total</span>
-        </div>
-
-        <p v-if="store.viewingAppointments.length === 0" class="empty-state">
-          No viewing appointments have been submitted.
-        </p>
-
-        <article v-for="appointment in store.viewingAppointments" :key="appointment.id" class="appointment-card">
-          <div>
-            <strong>{{ appointment.name }}</strong>
-            <small>{{ appointment.email }} · {{ appointment.phone }}</small>
-            <p>{{ appointment.preferred_date }} at {{ appointment.preferred_time }}</p>
-          </div>
-          <div class="appointment-controls">
-            <select
-              :value="appointment.status"
-              aria-label="Appointment status"
-              @change="updateAppointment(appointment, ($event.target as HTMLSelectElement).value as ViewingAppointment['status'])"
-            >
-              <option value="pending">Pending</option>
-              <option value="confirmed">Confirmed</option>
-              <option value="reschedule_requested">Reschedule requested</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-            <input v-model="appointment.agent_note" aria-label="Agent note" placeholder="Agent note">
-          </div>
-        </article>
-      </section>
     </main>
   </div>
 </template>

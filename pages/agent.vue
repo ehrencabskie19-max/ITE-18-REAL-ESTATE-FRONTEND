@@ -14,6 +14,7 @@ import {
 } from '../utils/kayaHomesApi'
 
 useHead({ title: 'Agent workspace | KayaHomes' })
+definePageMeta({ middleware: 'auth', requiredRole: 'PROFESSIONAL' })
 
 const store = useRealEstateStore()
 const api = useKayaHomesApi()
@@ -175,7 +176,6 @@ function mapViewing(viewing: BackendViewing): ViewingAppointment {
     note: viewing.consumerNote || '',
     status: statusMap[viewing.status] || 'pending',
     backend_status: viewing.status,
-    agent_note: viewing.cancellationReason || '',
     created_at: viewing.createdAt,
     updated_at: viewing.updatedAt || viewing.cancelledAt || viewing.confirmedAt || viewing.createdAt
   }
@@ -344,31 +344,31 @@ async function createAndSubmitListing() {
   }
 }
 
-async function saveAppointment(appointment: ViewingAppointment) {
+async function setAppointmentStatus(appointment: ViewingAppointment, event: Event) {
+  const select = event.target as HTMLSelectElement
+  const status = select.value as ViewingAppointmentStatus
+  let action: 'confirm' | 'decline' | 'cancel'
+  if (status === 'confirmed' && appointment.backend_status !== 'CONFIRMED') {
+    action = 'confirm'
+  } else if (status === 'reschedule_requested' && appointment.backend_status !== 'DECLINED') {
+    action = 'decline'
+  } else if (status === 'cancelled'
+    && appointment.backend_status !== 'CANCELLED'
+    && appointment.backend_status !== 'DECLINED') {
+    action = appointment.backend_status === 'CONFIRMED' ? 'cancel' : 'decline'
+  } else {
+    return
+  }
+
   try {
-    if (appointment.status === 'confirmed' && appointment.backend_status !== 'CONFIRMED') {
-      await api.updateViewing(appointment.id, 'confirm')
-      appointment.backend_status = 'CONFIRMED'
-    } else if (appointment.status === 'reschedule_requested' && appointment.backend_status !== 'DECLINED') {
-      await api.updateViewing(appointment.id, 'decline')
-      appointment.backend_status = 'DECLINED'
-    } else if (appointment.status === 'cancelled'
-      && appointment.backend_status !== 'CANCELLED'
-      && appointment.backend_status !== 'DECLINED') {
-      const action = appointment.backend_status === 'CONFIRMED' ? 'cancel' : 'decline'
-      await api.updateViewing(appointment.id, action)
-      appointment.backend_status = action === 'cancel' ? 'CANCELLED' : 'DECLINED'
-    }
-    store.updateViewingAppointment(appointment.id, appointment.status, appointment.agent_note)
+    await api.updateViewing(appointment.id, action)
+    appointment.status = status
+    appointment.backend_status = action === 'confirm' ? 'CONFIRMED' : action === 'cancel' ? 'CANCELLED' : 'DECLINED'
+    appointment.updated_at = new Date().toISOString()
   } catch (error) {
     liveStatus.value = apiErrorMessage(error)
+    select.value = appointment.status
   }
-}
-
-async function setAppointmentStatus(appointment: ViewingAppointment, event: Event) {
-  const status = (event.target as HTMLSelectElement).value as ViewingAppointmentStatus
-  appointment.status = status
-  await saveAppointment(appointment)
 }
 
 function emailHref(email: string) {
@@ -413,7 +413,7 @@ onUnmounted(clearPhotoPreviews)
         <span class="brand-mark">KH</span>
         <span>KayaHomes<small>AGENT WORKSPACE</small></span>
       </NuxtLink>
-      <nav><NuxtLink to="/">Marketplace</NuxtLink><a href="#appointments">Viewing appointments</a><button class="logout-link" type="button" @click="logout">Log out</button></nav>
+      <nav><NuxtLink to="/">Marketplace</NuxtLink><NuxtLink to="/portal">Submit ID documents</NuxtLink><a href="#appointments">Viewing appointments</a><button class="logout-link" type="button" @click="logout">Log out</button></nav>
     </header>
     <p v-if="liveStatus" class="empty-state" role="status">{{ liveStatus }}</p>
 
@@ -559,16 +559,12 @@ onUnmounted(clearPhotoPreviews)
           <div class="appointment-controls">
             <label>Status
               <select :value="appointment.status" @change="setAppointmentStatus(appointment, $event)">
-                <option value="pending">Pending</option>
+                <option value="pending" disabled>Pending</option>
                 <option value="confirmed">Confirmed</option>
                 <option value="reschedule_requested">Reschedule requested</option>
                 <option value="cancelled">Cancelled</option>
               </select>
             </label>
-            <label>Agent note
-              <input v-model="appointment.agent_note" placeholder="Add a note for the customer">
-            </label>
-            <button type="button" @click="saveAppointment(appointment)">Save note</button>
           </div>
         </article>
       </section>

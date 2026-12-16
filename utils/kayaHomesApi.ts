@@ -134,6 +134,20 @@ function queryString(query: Record<string, string | number>) {
 }
 
 const accessTokenKey = 'kayahomes_access_token'
+let loginRedirectPending = false
+
+function httpStatusCode(error: unknown) {
+  if (typeof error !== 'object' || error === null) return null
+  if ('status' in error && typeof error.status === 'number') return error.status
+  if ('statusCode' in error && typeof error.statusCode === 'number') return error.statusCode
+  return null
+}
+
+async function redirectToLogin() {
+  if (!import.meta.client || loginRedirectPending) return
+  loginRedirectPending = true
+  await navigateTo({ path: '/', query: { auth: 'expired' } }, { replace: true })
+}
 
 export function useKayaHomesApi() {
   const { public: { apiBase } } = useRuntimeConfig()
@@ -152,15 +166,24 @@ export function useKayaHomesApi() {
 
     if (options.authenticated) {
       const token = import.meta.client ? sessionStorage.getItem(accessTokenKey) : null
-      if (!token) throw new Error('Please log in before uploading professional documents.')
+      if (!token) throw new Error('Please log in to continue.')
       headers.Authorization = `Bearer ${token}`
     }
 
-    return await $fetch<T>(url(path), {
-      method: options.method,
-      ...(options.body ? { body: options.body } : {}),
-      headers
-    })
+    try {
+      return await $fetch<T>(url(path), {
+        method: options.method,
+        ...(options.body ? { body: options.body } : {}),
+        headers
+      })
+    } catch (error) {
+      if (options.authenticated && httpStatusCode(error) === 401 && import.meta.client) {
+        sessionStorage.removeItem(accessTokenKey)
+        sessionStorage.removeItem(`${accessTokenKey}_2fa`)
+        await redirectToLogin()
+      }
+      throw error
+    }
   }
 
   return {
@@ -168,6 +191,12 @@ export function useKayaHomesApi() {
       return request<unknown>('/auth/register', {
         method: 'POST',
         body: { role: 'CONSUMER', ...input }
+      })
+    },
+    registerAdmin(input: { fullName: string; email: string; password: string }) {
+      return request<unknown>('/auth/register', {
+        method: 'POST',
+        body: { role: 'ADMIN', ...input }
       })
     },
     registerProfessional(input: {
@@ -213,6 +242,7 @@ export function useKayaHomesApi() {
       } else {
         throw new Error('The API login response did not include an access token.')
       }
+      loginRedirectPending = false
 
       return response
     },
@@ -232,6 +262,7 @@ export function useKayaHomesApi() {
           sessionStorage.setItem(accessTokenKey, response.accessToken)
           sessionStorage.removeItem(`${accessTokenKey}_2fa`)
         }
+        loginRedirectPending = false
         return response
       })
     },
@@ -247,6 +278,7 @@ export function useKayaHomesApi() {
       })
     },
     logout() {
+      loginRedirectPending = false
       if (import.meta.client) {
         sessionStorage.removeItem(accessTokenKey)
         sessionStorage.removeItem(`${accessTokenKey}_2fa`)
@@ -360,7 +392,7 @@ export function useKayaHomesApi() {
       })
     },
     getMineInquiries(query: Record<string, string | number> = {}) {
-      return request<unknown>(`/inquiries/mine${queryString(query)}`, {
+      return request<{ data: BackendInquiry[]; total: number }>(`/inquiries/mine${queryString(query)}`, {
         method: 'GET',
         authenticated: true
       })
@@ -386,7 +418,7 @@ export function useKayaHomesApi() {
       })
     },
     getMineViewings(query: Record<string, string | number> = {}) {
-      return request<unknown>(`/viewings/mine${queryString(query)}`, {
+      return request<{ data: BackendViewing[]; total: number }>(`/viewings/mine${queryString(query)}`, {
         method: 'GET',
         authenticated: true
       })
