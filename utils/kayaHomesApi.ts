@@ -193,12 +193,6 @@ export function useKayaHomesApi() {
         body: { role: 'CONSUMER', ...input }
       })
     },
-    registerAdmin(input: { fullName: string; email: string; password: string }) {
-      return request<unknown>('/auth/register', {
-        method: 'POST',
-        body: { role: 'ADMIN', ...input }
-      })
-    },
     registerProfessional(input: {
       fullName: string
       email: string
@@ -284,8 +278,9 @@ export function useKayaHomesApi() {
         sessionStorage.removeItem(`${accessTokenKey}_2fa`)
       }
     },
-    hasAccessToken() {
-      return import.meta.client && Boolean(sessionStorage.getItem(accessTokenKey))
+    hasAccessToken(): boolean {
+      if (!import.meta.client) return false
+      return Boolean(sessionStorage.getItem(accessTokenKey))
     },
     getCurrentUser() {
       return request<AuthenticatedUserResponse>('/auth/me', {
