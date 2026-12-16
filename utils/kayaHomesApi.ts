@@ -41,6 +41,26 @@ export type BackendProperty = {
   }
 }
 
+export type AdminProfessionalDocument = {
+  id: number
+  documentType: 'PRC_ID' | 'GOVERNMENT_ID' | string
+  status: string
+  rejectionReason?: string | null
+}
+
+export type AdminProfessional = {
+  id: number
+  user: { fullName: string; email: string }
+  phone?: string | null
+  agencyName?: string | null
+  licenseNumber?: string | null
+  verificationStatus: string
+  rejectionReason?: string | null
+  createdAt: string
+  reviewedAt?: string | null
+  documents: AdminProfessionalDocument[]
+}
+
 function queryString(query: Record<string, string | number>) {
   const params = new URLSearchParams()
   Object.entries(query).forEach(([key, value]) => params.set(key, String(value)))
@@ -304,8 +324,21 @@ export function useKayaHomesApi() {
     },
     getAdminProfessionals(status?: 'PENDING' | 'VERIFIED' | 'REJECTED') {
       const query = status ? `?status=${status}` : ''
-      return request<{ data: Array<Record<string, unknown>>; total: number }>(`/admin/professionals${query}`, {
+      return request<{ data: AdminProfessional[]; total: number }>(`/admin/professionals${query}`, {
         method: 'GET',
+        authenticated: true
+      })
+    },
+    getAdminDocumentFile(documentId: number) {
+      return request<{ url: string; expiresAt: string }>(`/admin/documents/${documentId}/file`, {
+        method: 'GET',
+        authenticated: true
+      })
+    },
+    reviewAdminDocument(documentId: number, status: 'VERIFIED' | 'REJECTED', rejectionReason = '') {
+      return request<unknown>(`/admin/documents/${documentId}`, {
+        method: 'PATCH',
+        body: { status, ...(status === 'REJECTED' ? { rejectionReason } : {}) },
         authenticated: true
       })
     },

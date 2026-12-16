@@ -173,14 +173,25 @@ export const useRealEstateStore = defineStore('realEstate', {
   actions: {
     async loadPublicData() {
       const api = useKayaHomesApi()
-      await this.loadLocations()
-
       const result = await api.getProperties({ limit: 100 })
       const professionalIds = new Map<number, number>()
       const users: User[] = []
       const profiles: ProfessionalProfile[] = []
+      const provinces = new Map<number, Province>()
+      const cities = new Map<number, CityMunicipality>()
+      const barangays = new Map<number, Barangay>()
 
       result.data.forEach((item: BackendProperty) => {
+        const province = item.barangay.cityMunicipality.province
+        const city = item.barangay.cityMunicipality
+        provinces.set(province.id, { id: province.id, region_id: 1, name: province.name })
+        cities.set(city.id, { id: city.id, province_id: province.id, name: city.name })
+        barangays.set(item.barangay.id, {
+          id: item.barangay.id,
+          city_municipality_id: city.id,
+          name: item.barangay.name
+        })
+
         if (!professionalIds.has(item.professional.id)) {
           const professionalId = item.professional.id
           const userId = professionalId + 1000
@@ -208,6 +219,9 @@ export const useRealEstateStore = defineStore('realEstate', {
         }
       })
 
+      this.provinces = [...provinces.values()].sort((a, b) => a.name.localeCompare(b.name))
+      this.citiesMunicipalities = [...cities.values()].sort((a, b) => a.name.localeCompare(b.name))
+      this.barangays = [...barangays.values()].sort((a, b) => a.name.localeCompare(b.name))
       this.properties = result.data.map(item => ({
         id: item.id,
         professional_id: item.professional.id,
@@ -242,36 +256,6 @@ export const useRealEstateStore = defineStore('realEstate', {
         this.users = users
         this.professionalProfiles = profiles
       }
-    },
-    async loadLocations() {
-      const api = useKayaHomesApi()
-      const provinces = await api.getProvinces()
-      this.provinces = provinces.map(province => ({ id: province.id, region_id: 1, name: province.name }))
-
-      const citiesMunicipalities: CityMunicipality[] = []
-      const barangays: Barangay[] = []
-
-      await Promise.all(provinces.map(async province => {
-        const cities = await api.getCities(province.id)
-        for (const city of cities) {
-          citiesMunicipalities.push({
-            id: city.id,
-            province_id: province.id,
-            name: city.name
-          })
-          const cityBarangays = await api.getBarangays(city.id)
-          for (const barangay of cityBarangays) {
-            barangays.push({
-              id: barangay.id,
-              city_municipality_id: city.id,
-              name: barangay.name
-            })
-          }
-        }
-      }))
-
-      this.citiesMunicipalities = citiesMunicipalities.sort((a, b) => a.name.localeCompare(b.name))
-      this.barangays = barangays.sort((a, b) => a.name.localeCompare(b.name))
     },
     requestViewingAppointment(payload: ViewingAppointmentPayload) {
       if (!this.properties.some(property => property.id === payload.property_id)) return null

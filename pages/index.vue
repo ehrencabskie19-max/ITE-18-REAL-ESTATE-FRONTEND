@@ -24,6 +24,8 @@ const accountStatusKind = ref<'info' | 'error'>('info')
 const publicLoadError = ref('')
 const api = useKayaHomesApi()
 const accountCode = ref('')
+const accountVerificationPending = ref(false)
+const accountVerificationCode = ref('')
 const mortgage = reactive({ price: 4850000, downPaymentPercent: 20, annualRate: 7, termYears: 20 })
 const mortgageLoan = computed(() => Math.max(0, mortgage.price * (1 - mortgage.downPaymentPercent / 100)))
 const mortgagePayment = computed(() => {
@@ -161,11 +163,32 @@ function showAccountDialog(mode: 'login' | 'register' = 'login', forListing = fa
 function closeAccountDialog() {
   accountDialogOpen.value = false
   listingAccountPending.value = false
+  accountVerificationPending.value = false
+  accountVerificationCode.value = ''
 }
 
 async function submitAccount() {
   accountStatusKind.value = 'info'
   accountStatus.value = ''
+  if (accountVerificationPending.value) {
+    if (!/^\d{6}$/.test(accountVerificationCode.value.trim())) {
+      accountStatusKind.value = 'error'
+      accountStatus.value = 'Enter the 6-digit code from your email.'
+      return
+    }
+    try {
+      await api.verifyEmail(accountForm.email.trim().toLowerCase(), accountVerificationCode.value.trim())
+      accountVerificationPending.value = false
+      accountVerificationCode.value = ''
+      accountMode.value = 'login'
+      accountForm.password = ''
+      accountStatus.value = 'Email verified. You can now log in.'
+    } catch (error) {
+      accountStatusKind.value = 'error'
+      accountStatus.value = apiErrorMessage(error)
+    }
+    return
+  }
   if (accountMode.value === 'register' && accountForm.password !== accountForm.confirmPassword) {
     accountStatusKind.value = 'error'
     accountStatus.value = 'Passwords do not match.'
@@ -187,12 +210,13 @@ async function submitAccount() {
     try {
       await api.registerConsumer({
         fullName: accountForm.name.trim(),
-        email: accountForm.email.trim(),
+        email: accountForm.email.trim().toLowerCase(),
         password: accountForm.password
       })
       accountStatusKind.value = 'info'
-      accountStatus.value = 'Account created. Check your email for the verification code, then log in.'
-      accountMode.value = 'login'
+      accountVerificationPending.value = true
+      accountVerificationCode.value = ''
+      accountStatus.value = `A verification code was sent to ${accountForm.email.trim()}. Verify your email before logging in.`
     } catch (error) {
       accountStatusKind.value = 'error'
       accountStatus.value = apiErrorMessage(error)
@@ -219,6 +243,18 @@ async function submitAccount() {
     } as const
     accountDialogOpen.value = false
     await navigateTo(destinations[role])
+  } catch (error) {
+    accountStatusKind.value = 'error'
+    accountStatus.value = apiErrorMessage(error)
+  }
+}
+
+async function resendAccountVerificationCode() {
+  accountStatusKind.value = 'info'
+  accountStatus.value = ''
+  try {
+    await api.resendVerificationCode(accountForm.email.trim().toLowerCase())
+    accountStatus.value = 'A new verification code has been requested.'
   } catch (error) {
     accountStatusKind.value = 'error'
     accountStatus.value = apiErrorMessage(error)
@@ -367,18 +403,23 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
       <section class="inquiry-modal account-modal" role="dialog" aria-modal="true" aria-labelledby="account-title">
         <button class="modal-close" aria-label="Close account dialog" @click="closeAccountDialog">×</button>
         <div class="eyebrow"><span></span> {{ listingAccountPending ? 'ACCOUNT REQUIRED TO LIST' : 'KAYAHOMES ACCOUNT' }}</div>
-        <h2 id="account-title">{{ listingAccountPending ? (accountMode === 'login' ? 'Log in to continue.' : 'Create an account to continue.') : (accountMode === 'login' ? 'Welcome back.' : 'Create an account.') }}</h2>
+        <h2 id="account-title">{{ accountVerificationPending ? 'Verify your email.' : listingAccountPending ? (accountMode === 'login' ? 'Log in to continue.' : 'Create an account to continue.') : (accountMode === 'login' ? 'Welcome back.' : 'Create an account.') }}</h2>
         <p v-if="listingAccountPending" class="form-intro">Sign in or register before sharing your property details with the listing network.</p>
-        <div class="account-tabs" role="tablist" aria-label="Choose login or registration">
+        <div v-if="!accountVerificationPending" class="account-tabs" role="tablist" aria-label="Choose login or registration">
           <button type="button" role="tab" :aria-selected="accountMode === 'login'" :class="{ active: accountMode === 'login' }" @click="accountMode = 'login'; accountStatus = ''">Log in</button>
           <button type="button" role="tab" :aria-selected="accountMode === 'register'" :class="{ active: accountMode === 'register' }" @click="accountMode = 'register'; accountStatus = ''">Register</button>
         </div>
         <form @submit.prevent="submitAccount">
-          <template v-if="accountMode === 'register'">
+          <template v-if="accountVerificationPending">
+            <p class="form-intro">A 6-digit code was sent to <strong>{{ accountForm.email }}</strong>. You must verify this email before you can log in.</p>
+            <label for="account-verification-code">Email verification code</label>
+            <input id="account-verification-code" v-model.trim="accountVerificationCode" required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="123456">
+          </template>
+          <template v-else-if="accountMode === 'register'">
             <label for="account-name">Full name</label>
             <input id="account-name" v-model="accountForm.name" required autocomplete="name" placeholder="Your full name">
           </template>
-          <template v-else>
+          <template v-else-if="!accountVerificationPending">
             <label for="account-role">Continue as</label>
             <select id="account-role" v-model="accountRole">
               <option value="customer">Customer</option>
@@ -386,22 +427,25 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
               <option value="admin">Admin</option>
             </select>
           </template>
-          <label for="account-email">Email address</label>
-          <input id="account-email" v-model="accountForm.email" required type="email" autocomplete="email" placeholder="you@example.com">
-          <label for="account-password">Password</label>
-          <input id="account-password" v-model="accountForm.password" required type="password" minlength="8" :autocomplete="accountMode === 'login' ? 'current-password' : 'new-password'" placeholder="At least 8 characters">
-          <template v-if="accountMode === 'login' && accountRole === 'admin'">
-            <label for="account-code">Two-factor code</label>
-            <input id="account-code" v-model="accountCode" type="text" maxlength="20" placeholder="Authenticator code or backup code">
-          </template>
-          <template v-if="accountMode === 'register'">
-            <label for="account-confirm-password">Confirm password</label>
-            <input id="account-confirm-password" v-model="accountForm.confirmPassword" required type="password" minlength="8" autocomplete="new-password" placeholder="Enter your password again">
+          <template v-if="!accountVerificationPending">
+            <label for="account-email">Email address</label>
+            <input id="account-email" v-model="accountForm.email" required type="email" autocomplete="email" placeholder="you@example.com">
+            <label for="account-password">Password</label>
+            <input id="account-password" v-model="accountForm.password" required type="password" minlength="8" :autocomplete="accountMode === 'login' ? 'current-password' : 'new-password'" placeholder="At least 8 characters">
+            <template v-if="accountMode === 'login' && accountRole === 'admin'">
+              <label for="account-code">Two-factor code</label>
+              <input id="account-code" v-model="accountCode" type="text" maxlength="20" placeholder="Authenticator code or backup code">
+            </template>
+            <template v-if="accountMode === 'register'">
+              <label for="account-confirm-password">Confirm password</label>
+              <input id="account-confirm-password" v-model="accountForm.confirmPassword" required type="password" minlength="8" autocomplete="new-password" placeholder="Enter your password again">
+            </template>
           </template>
           <p v-if="accountStatus" class="account-status" :class="{ error: accountStatusKind === 'error' }" role="status">{{ accountStatus }}</p>
-          <button class="btn-primary full-btn" type="submit">{{ accountMode === 'login' ? 'Log in' : 'Create account' }} <span>↗</span></button>
+          <button class="btn-primary full-btn" type="submit">{{ accountVerificationPending ? 'Verify email' : accountMode === 'login' ? 'Log in' : 'Create account' }} <span>↗</span></button>
+          <button v-if="accountVerificationPending" class="text-link" type="button" @click="resendAccountVerificationCode">Resend code</button>
         </form>
-        <small class="account-note">{{ listingAccountPending ? 'Demo only: credentials are not verified and no account is created.' : 'Demo interface only. Credentials are not verified.' }} <NuxtLink to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
+        <small class="account-note">{{ listingAccountPending ? 'Demo only: credentials are not verified and no account is created.' : accountVerificationPending ? 'Check your inbox, including spam, for the verification code.' : 'Customer accounts are verified through KayaHomes API before login.' }} <NuxtLink to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
       </section>
     </div>
 
