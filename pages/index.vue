@@ -253,7 +253,7 @@ async function submitAccount() {
   }
 
   try {
-    const response = await api.login(accountForm.email.trim(), accountForm.password)
+    const response = await api.login(accountForm.email.trim().toLowerCase(), accountForm.password)
     if (response.requiresTwoFactor || response.twoFactorToken) {
       accountTwoFactorPending.value = true
       accountTwoFactorRole.value = response.user?.role || (accountRole.value === 'admin' ? 'ADMIN' : accountRole.value === 'agent' ? 'PROFESSIONAL' : 'CONSUMER')
