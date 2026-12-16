@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRealEstateStore, type Property } from '../stores/realEstate'
-import { apiErrorMessage, useKayaHomesApi, type BackendInquiry, type BackendViewing } from '../utils/kayaHomesApi'
+import { apiErrorMessage, useKayaHomesApi, type AuthenticatedUserResponse, type BackendInquiry, type BackendViewing } from '../utils/kayaHomesApi'
 
 useHead({ title: 'Customer home | KayaHomes' })
 definePageMeta({ middleware: 'auth', requiredRole: 'CONSUMER' })
@@ -25,12 +25,21 @@ const finance = ref({
   loanTermYears: 20,
   paymentRatio: 35
 })
+const accountFullName = ref('')
+const accountEmail = ref('')
+const accountPhone = ref('')
+const profilePhone = ref('')
+const profileBusy = ref(false)
+const profileError = ref('')
+const profileSuccess = ref('')
 const selectedProperty = ref<Property | null>(null)
 const appointmentForm = reactive({
   preferred_date: '',
   preferred_time: '',
+  phone: '',
   note: ''
 })
+const appointmentBusy = ref(false)
 const appointmentError = ref('')
 const appointmentSuccess = ref('')
 const minAppointmentDate = new Date().toISOString().slice(0, 10)
@@ -107,9 +116,37 @@ function openPropertyDetails(property: Property) {
   selectedProperty.value = property
   appointmentForm.preferred_date = ''
   appointmentForm.preferred_time = ''
+  appointmentForm.phone = accountPhone.value
   appointmentForm.note = ''
   appointmentError.value = ''
   appointmentSuccess.value = ''
+}
+
+function userFromResponse(response: AuthenticatedUserResponse) {
+  return 'user' in response ? response.user : response
+}
+
+async function saveProfilePhone() {
+  profileError.value = ''
+  profileSuccess.value = ''
+  const phone = profilePhone.value.trim()
+  if (!/^[0-9+\-()\s]{7,20}$/.test(phone)) {
+    profileError.value = 'Enter a valid phone number (7–20 characters).'
+    return
+  }
+
+  profileBusy.value = true
+  try {
+    await api.updateMe({ phone })
+    accountPhone.value = phone
+    profilePhone.value = phone
+    appointmentForm.phone = phone
+    profileSuccess.value = 'Phone number saved to your account.'
+  } catch (error) {
+    profileError.value = apiErrorMessage(error)
+  } finally {
+    profileBusy.value = false
+  }
 }
 
 async function toggleBackendFavorite(propertyId: number) {
@@ -134,6 +171,11 @@ async function submitViewingRequest() {
   appointmentSuccess.value = ''
   if (!selectedProperty.value) return
 
+  const phone = appointmentForm.phone.trim()
+  if (!/^[0-9+\-()\s]{7,20}$/.test(phone)) {
+    appointmentError.value = 'Enter a valid contact phone number (7–20 characters) before booking a viewing.'
+    return
+  }
   if (!appointmentForm.preferred_date || !appointmentForm.preferred_time) {
     appointmentError.value = 'Choose a preferred viewing date and time.'
     return
@@ -143,7 +185,13 @@ async function submitViewingRequest() {
     return
   }
 
+  appointmentBusy.value = true
   try {
+    if (phone !== accountPhone.value) {
+      await api.updateMe({ phone })
+      accountPhone.value = phone
+      profilePhone.value = phone
+    }
     const scheduledAt = new Date(`${appointmentForm.preferred_date}T${appointmentForm.preferred_time}:00+08:00`).toISOString()
     await api.bookViewing(selectedProperty.value.id, scheduledAt, appointmentForm.note.trim())
     appointmentSuccess.value = 'Your viewing request has been sent to the agent.'
@@ -155,17 +203,29 @@ async function submitViewingRequest() {
     }
   } catch (error) {
     appointmentError.value = apiErrorMessage(error)
+  } finally {
+    appointmentBusy.value = false
   }
 }
 
 onMounted(async () => {
-  const [propertiesResult, favoritesResult, inquiriesResult, viewingsResult] = await Promise.allSettled([
+  const [userResult, propertiesResult, favoritesResult, inquiriesResult, viewingsResult] = await Promise.allSettled([
+    api.getCurrentUser(),
     store.loadPublicData(),
     store.loadFavorites(),
     api.getMineInquiries({ limit: 100 }),
     api.getMineViewings({ limit: 100 })
   ])
   const errors: string[] = []
+  if (userResult.status === 'fulfilled') {
+    const user = userFromResponse(userResult.value)
+    accountFullName.value = user.fullName
+    accountEmail.value = user.email
+    accountPhone.value = user.phone || ''
+    profilePhone.value = accountPhone.value
+  } else {
+    errors.push(`Your account details could not be loaded: ${apiErrorMessage(userResult.reason)}`)
+  }
   if (propertiesResult.status === 'rejected') errors.push(apiErrorMessage(propertiesResult.reason))
   if (favoritesResult.status === 'rejected') errors.push(`Saved properties could not be loaded: ${apiErrorMessage(favoritesResult.reason)}`)
   if (inquiriesResult.status === 'fulfilled') myInquiries.value = inquiriesResult.value.data
@@ -211,6 +271,23 @@ function formatStatus(status: string) {
           <NuxtLink class="agent-application-link" to="/portal">Interested in becoming an agent? Apply here ↗</NuxtLink>
         </div>
         <small class="agent-application-note">This starts a separate professional account application; it does not change your customer account.</small>
+      </section>
+
+      <section class="customer-panel contact-panel">
+        <div class="section-heading">
+          <div><span class="eyebrow">CONTACT DETAILS</span><h2>Your account phone</h2></div>
+          <span class="count">{{ accountPhone ? 'Ready for viewings' : 'Phone required to book viewings' }}</span>
+        </div>
+        <p class="finance-intro">Agents need a phone number to coordinate property viewings{{ accountFullName ? ` with ${accountFullName}` : '' }}.</p>
+        <form class="contact-phone-form" @submit.prevent="saveProfilePhone">
+          <label>
+            <span>Contact phone number</span>
+            <input v-model.trim="profilePhone" type="tel" required autocomplete="tel" placeholder="09XX XXX XXXX">
+          </label>
+          <button type="submit" :disabled="profileBusy">{{ profileBusy ? 'Saving…' : 'Save phone' }}</button>
+        </form>
+        <p v-if="profileError" class="viewing-request-message error" role="alert">{{ profileError }}</p>
+        <p v-if="profileSuccess" class="viewing-request-message success" role="status">{{ profileSuccess }}</p>
       </section>
 
       <section id="financing" class="customer-panel finance-section">
@@ -412,6 +489,9 @@ function formatStatus(status: string) {
           <form class="viewing-request-form" @submit.prevent="submitViewingRequest">
             <h3>Request a viewing</h3>
             <p>Your request will use the contact details on your KayaHomes account.</p>
+            <label>Contact phone number
+              <input v-model.trim="appointmentForm.phone" required type="tel" autocomplete="tel" placeholder="09XX XXX XXXX">
+            </label>
             <div class="viewing-request-time">
               <label>Preferred date<input v-model="appointmentForm.preferred_date" required type="date" :min="minAppointmentDate"></label>
               <label>Preferred time<input v-model="appointmentForm.preferred_time" required type="time"></label>
@@ -419,7 +499,7 @@ function formatStatus(status: string) {
             <label>Note for the agent<textarea v-model="appointmentForm.note" rows="2" maxlength="500" placeholder="Optional"></textarea></label>
             <p v-if="appointmentError" class="viewing-request-message error" role="alert">{{ appointmentError }}</p>
             <p v-if="appointmentSuccess" class="viewing-request-message success" role="status">{{ appointmentSuccess }}</p>
-            <button type="submit" class="viewing-submit">Request appointment</button>
+            <button type="submit" class="viewing-submit" :disabled="appointmentBusy">{{ appointmentBusy ? 'Sending…' : 'Request appointment' }}</button>
           </form>
         </div>
       </section>
@@ -437,12 +517,13 @@ function formatStatus(status: string) {
 .welcome{margin-bottom:26px;padding:30px;background:#edf2ed;border:1px solid #d5dfd6}.eyebrow{color:var(--green);font-size:9px;font-weight:700;letter-spacing:1.4px}.welcome h1{margin:8px 0;font-size:clamp(30px,5vw,42px)}.welcome h1 em{color:var(--green);font-weight:500}.welcome p{max-width:560px;color:#4e5752;font-size:12px;line-height:1.7}.primary-link{display:inline-block;margin-top:8px;padding:11px 14px;background:var(--green);color:#fff;font-size:10px;font-weight:700}
 .welcome-actions{display:flex;align-items:center;flex-wrap:wrap;gap:14px}.agent-application-link{display:inline-block;margin-top:8px;color:var(--green);font-size:10px;font-weight:700;text-decoration:underline;text-underline-offset:3px}.agent-application-note{display:block;margin-top:9px;color:var(--muted);font-size:9px;line-height:1.5}
 .customer-panel{margin-bottom:18px;padding:22px;border:1px solid var(--line);background:#fff}.section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}.section-heading h2{margin:5px 0 0;font-size:18px}.count{color:var(--muted);font-size:10px}.empty-state{margin:0;color:var(--muted);font-size:11px;line-height:1.6}
+.contact-phone-form{display:flex;flex-wrap:wrap;align-items:end;gap:10px}.contact-phone-form label{display:grid;flex:1;min-width:220px;gap:6px;color:var(--ink);font-size:10px;font-weight:700}.contact-phone-form input{width:100%;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:11px}.contact-phone-form button{border:0;padding:11px 16px;background:var(--green);color:#fff;font-size:10px;font-weight:700;cursor:pointer}.contact-phone-form button:disabled{opacity:.6;cursor:wait}.contact-panel .viewing-request-message{margin:10px 0 0;font-size:10px}
 .customer-activity-card{padding:13px 0;border-top:1px solid var(--line)}.customer-activity-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.customer-activity-heading strong{font-size:12px}.customer-activity-card>small{display:block;margin-top:5px;color:var(--muted);font-size:10px}.customer-activity-card p{margin:9px 0 0;color:#4e5752;font-size:11px;line-height:1.5}.customer-activity-card .activity-note{color:#8a6223}.activity-status{padding:5px 8px;background:#f4f1e9;color:#6d5b37;font-size:9px;text-transform:capitalize}
 .property-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.property-card{overflow:hidden;border:1px solid var(--line)}.property-card>img{display:block;width:100%;height:160px;object-fit:cover}.property-info{padding:14px}.property-info h3{margin:7px 0;font-size:14px}.property-info p{color:var(--muted);font-size:10px}.property-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}.property-actions strong{font-size:11px}.property-actions button{border:1px solid var(--line);background:#fff;padding:7px 9px;color:var(--green);font-size:9px}
 .finance-intro{max-width:680px;margin:-5px 0 18px;color:#59635c;font-size:11px;line-height:1.6}.finance-tool{display:grid;grid-template-columns:1.4fr 1fr;border:1px solid var(--line)}.finance-inputs{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:18px}.finance-inputs label{display:grid;gap:6px;color:var(--ink);font-size:10px;font-weight:700}.finance-inputs label small{color:var(--muted);font-size:9px;font-weight:400}.finance-inputs input{width:100%;min-width:0;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:11px}.payment-ratio{grid-column:1/-1}.finance-result{display:flex;flex-direction:column;justify-content:center;padding:20px;background:var(--green);color:#fff}.finance-result>span{color:#d7e2d8;font-size:10px}.finance-result>strong{margin:8px 0 16px;font-size:25px}.finance-result dl{margin:0}.finance-result dl div{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid #ffffff35;font-size:9px}.finance-result dt{color:#d7e2d8}.finance-result dd{margin:0;font-weight:700;text-align:right}.finance-result>small{margin-top:14px;color:#d7e2d8;font-size:9px;line-height:1.5}.affordable-listings{margin-top:20px}.affordable-heading{display:flex;justify-content:space-between;gap:10px;margin-bottom:8px;font-size:11px}.affordable-heading span{color:var(--muted);font-size:9px}.affordable-listing{display:flex;align-items:center;gap:10px;padding:9px;border:1px solid var(--line);margin-top:7px}.affordable-listing img{width:58px;height:52px;object-fit:cover}.affordable-listing-info{display:grid;flex:1;gap:4px;min-width:0}.affordable-listing-info strong{font-size:10px}.affordable-listing-info small{color:var(--muted);font-size:9px}.affordable-listing>button{padding:8px 10px;border:1px solid var(--line);background:#fff;color:var(--green);font-size:9px;font-weight:700}
 .browse-filters{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:10px;margin-bottom:16px}.browse-filters label{display:grid;gap:6px;color:var(--muted);font-size:9px;font-weight:700}.browse-filters input,.browse-filters select{width:100%;min-width:0;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:10px}.browse-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.browse-card{overflow:hidden;border:1px solid var(--line)}.browse-image{position:relative;height:180px;background:#edf2ed}.browse-image img{display:block;width:100%;height:100%;object-fit:cover}.listing-badge{position:absolute;top:11px;left:11px;padding:7px 9px;background:#fff;color:var(--green);font-size:8px;font-weight:700;letter-spacing:1px}.favorite-button{position:absolute;top:10px;right:10px;display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:50%;background:#fff;color:var(--green);font-size:19px}.favorite-button.active{color:#b94d4d}.browse-info{padding:14px}.browse-price{color:var(--green);font-size:14px}.browse-price small{font-size:9px;font-weight:400}.browse-info h3{margin:8px 0 4px;font-size:13px}.browse-location{margin:0;color:var(--muted);font-size:10px}.browse-description{min-height:45px;margin:10px 0;color:#59635c;font-size:10px;line-height:1.5}.browse-meta{display:flex;flex-wrap:wrap;gap:8px;padding:10px 0;border-top:1px solid var(--line);color:var(--muted);font-size:9px;text-transform:capitalize}.browse-link{display:inline-block;margin-top:8px;padding:0;border:0;background:transparent;color:var(--green);font-size:9px;font-weight:700}
 .customer-modal-backdrop{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:20px;background:#111a17b8;overflow:auto}.customer-property-modal{position:relative;display:grid;grid-template-columns:1fr 1fr;width:min(760px,100%);max-height:92vh;overflow:auto;background:#fff}.customer-modal-close{position:absolute;top:12px;right:12px;z-index:1;width:36px;height:36px;border:0;border-radius:50%;background:#fff;color:var(--ink);font-size:23px}.customer-modal-image{width:100%;height:100%;min-height:450px;object-fit:cover}.customer-modal-content{padding:30px}.customer-modal-content h2{margin:8px 0;font-size:23px}.customer-modal-description{color:#59635c;font-size:11px;line-height:1.6}.customer-modal-price{display:grid;gap:6px;padding:14px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:10px}.customer-modal-price span{color:var(--muted)}.customer-modal-price strong{color:var(--green);font-size:18px}.customer-modal-price small,.customer-payment-estimate small{font-size:9px;font-weight:400}.customer-payment-estimate{margin-top:16px;padding:15px;background:var(--green);color:#fff}.customer-payment-estimate>span{display:block;color:#d7e2d8;font-size:10px}.customer-payment-estimate>strong{display:block;margin:7px 0 12px;font-size:23px}.customer-payment-estimate dl{margin:0}.customer-payment-estimate dl div{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid #ffffff35;font-size:9px}.customer-payment-estimate dt{color:#d7e2d8}.customer-payment-estimate dd{margin:0;text-align:right;font-weight:700}.customer-modal-note{display:block;margin-top:12px;color:var(--muted);font-size:9px;line-height:1.5}
-.viewing-request-form{display:grid;gap:9px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}.viewing-request-form h3{margin:0;font-size:14px}.viewing-request-form>p{margin:0;color:var(--muted);font-size:10px}.viewing-request-form label{display:grid;gap:5px;color:var(--ink);font-size:9px;font-weight:700}.viewing-request-form input,.viewing-request-form textarea{width:100%;min-width:0;padding:9px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:10px}.viewing-request-form textarea{resize:vertical}.viewing-request-time{display:grid;grid-template-columns:1fr 1fr;gap:8px}.viewing-submit{border:0;padding:11px;background:var(--green);color:#fff;font-size:10px;font-weight:700}.viewing-request-message{padding:9px}.viewing-request-message.error{background:#fff0f0;color:#a72b2b}.viewing-request-message.success{background:#edf8ef;color:#246c36}
+.viewing-request-form{display:grid;gap:9px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}.viewing-request-form h3{margin:0;font-size:14px}.viewing-request-form>p{margin:0;color:var(--muted);font-size:10px}.viewing-request-form label{display:grid;gap:5px;color:var(--ink);font-size:9px;font-weight:700}.viewing-request-form input,.viewing-request-form textarea{width:100%;min-width:0;padding:9px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:10px}.viewing-request-form textarea{resize:vertical}.viewing-request-time{display:grid;grid-template-columns:1fr 1fr;gap:8px}.viewing-submit{border:0;padding:11px;background:var(--green);color:#fff;font-size:10px;font-weight:700;cursor:pointer}.viewing-submit:disabled{opacity:.6;cursor:wait}.viewing-request-message{padding:9px}.viewing-request-message.error{background:#fff0f0;color:#a72b2b}.viewing-request-message.success{background:#edf8ef;color:#246c36}
 @media(max-width:760px){.finance-tool{grid-template-columns:1fr}}
 @media(max-width:640px){.customer-header{min-height:0;padding:12px 5%;align-items:flex-start;flex-direction:column;gap:10px}.customer-header nav{width:100%;justify-content:flex-start;gap:4px}.customer-header nav a{padding:9px 10px;font-size:14px}.customer-main{width:92%;padding:30px 0 48px}.welcome,.customer-panel{padding:18px}.property-grid,.browse-grid{grid-template-columns:1fr}.browse-filters{grid-template-columns:1fr}.browse-description{min-height:0}.finance-inputs{padding:14px;gap:10px}.affordable-listing{align-items:flex-start;flex-wrap:wrap}.affordable-listing-info{flex-basis:calc(100% - 70px)}.affordable-listing>button{margin-left:68px}.customer-property-modal{display:block}.customer-modal-image{display:block;height:220px;min-height:0}.customer-modal-content{padding:22px}.customer-modal-backdrop{padding:10px}}
 </style>

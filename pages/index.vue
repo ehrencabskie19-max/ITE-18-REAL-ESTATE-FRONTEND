@@ -18,7 +18,7 @@ const currentUserRole = ref<AuthenticatedUser['role'] | null>(null)
 const accountSessionStatus = ref('')
 const accountMode = ref<'login' | 'register'>('login')
 const accountRole = ref<'customer' | 'agent' | 'admin'>('customer')
-const accountForm = reactive({ name: '', email: '', password: '', confirmPassword: '' })
+const accountForm = reactive({ name: '', phone: '', email: '', password: '', confirmPassword: '' })
 const accountPasswordVisible = ref(false)
 const accountConfirmPasswordVisible = ref(false)
 const accountStatus = ref('')
@@ -184,6 +184,7 @@ function showAccountDialog(mode: 'login' | 'register' = 'login', forListing = fa
   accountMode.value = mode
   accountRole.value = forListing ? 'agent' : 'customer'
   accountForm.name = ''
+  accountForm.phone = ''
   accountForm.email = ''
   accountForm.password = ''
   accountForm.confirmPassword = ''
@@ -300,7 +301,8 @@ async function submitAccount() {
       const registration = {
         fullName: accountForm.name.trim(),
         email: accountForm.email.trim().toLowerCase(),
-        password: accountForm.password
+        password: accountForm.password,
+        ...(accountForm.phone.trim() ? { phone: accountForm.phone.trim() } : {})
       }
       await api.registerConsumer(registration)
       accountStatusKind.value = 'info'
@@ -556,6 +558,8 @@ watch(() => route.query.auth, (authReason) => {
             <template v-if="accountRole === 'customer'">
               <label for="account-name">Full name</label>
               <input id="account-name" v-model="accountForm.name" required autocomplete="name" placeholder="Your full name">
+              <label for="account-phone">Phone number</label>
+              <input id="account-phone" v-model.trim="accountForm.phone" required type="tel" autocomplete="tel" placeholder="09XX XXX XXXX">
             </template>
             <template v-else>
               <p class="form-intro">Agent accounts have a separate application with professional details and ID uploads.</p>
