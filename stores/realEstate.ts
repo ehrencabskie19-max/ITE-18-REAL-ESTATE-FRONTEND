@@ -18,7 +18,7 @@ export type Property = {
   address_line: string
   latitude: number | null
   longitude: number | null
-  listing_status: 'available' | 'sold' | 'rented'
+  listing_status: 'available' | 'sold' | 'rented' | 'draft' | 'pending_review' | 'rejected' | 'inactive'
   created_at: string
   updated_at: string
 }
@@ -43,6 +43,7 @@ export type ViewingAppointment = {
   preferred_time: string
   note: string
   status: ViewingAppointmentStatus
+  backend_status?: string
   agent_note: string
   created_at: string
   updated_at: string

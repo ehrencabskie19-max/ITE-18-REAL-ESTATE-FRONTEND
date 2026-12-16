@@ -6,7 +6,7 @@ import { apiErrorMessage, useKayaHomesApi, type AuthenticatedUser } from '../uti
 const store = useRealEstateStore()
 const selected = ref<Property | null>(null)
 const inquiryProperty = ref<Property | null>(null)
-const form = reactive({ name: '', email: '', phone: '', message: '' })
+const form = reactive({ message: '' })
 const error = ref('')
 const success = ref('')
 const viewMode = ref<'list' | 'map'>('list')
@@ -98,9 +98,6 @@ function showListView() {
 function openInquiry(p: Property | null) {
   if (!p) return
   inquiryProperty.value = p
-  form.name = ''
-  form.email = ''
-  form.phone = ''
   form.message = `I'm interested in ${p.title} (${locationFor(p)}).`
   error.value = ''
   success.value = ''
@@ -110,28 +107,21 @@ async function submitInquiry() {
   error.value = ''
   success.value = ''
   if (!inquiryProperty.value) return
-  if (!form.name.trim() || !form.email.trim() || !form.message.trim()) {
-    error.value = 'Please complete your name, email, and message.'
+  if (!api.hasAccessToken()) {
+    error.value = 'Please log in before sending an inquiry.'
     return
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) {
-    error.value = 'Please enter a valid email address.'
-    return
-  }
-  if (form.phone && !/^[0-9+\-()\s]{7,20}$/.test(form.phone)) {
-    error.value = 'Please enter a valid contact number.'
+  if (form.message.trim().length < 10) {
+    error.value = 'Your message must be at least 10 characters.'
     return
   }
   try {
     await api.createInquiry(inquiryProperty.value.id, form.message.trim())
     success.value = 'Your inquiry was sent to the agent.'
-  } catch (error) {
-    error.value = apiErrorMessage(error)
+  } catch (caughtError) {
+    error.value = apiErrorMessage(caughtError)
     return
   }
-  form.name = ''
-  form.email = ''
-  form.phone = ''
   form.message = ''
 }
 
@@ -575,13 +565,10 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
         <button class="modal-close" aria-label="Close inquiry form" @click="inquiryProperty = null">×</button>
         <div class="eyebrow"><span></span> LET'S TALK PROPERTY</div><h2>Make an <em>inquiry.</em></h2><p class="form-intro">About: {{ inquiryProperty.title }}</p>
         <form @submit.prevent="submitInquiry" novalidate>
-          <label for="name">Full name *</label><input id="name" v-model="form.name" autocomplete="name" required placeholder="Your full name">
-          <label for="email">Email address *</label><input id="email" v-model="form.email" autocomplete="email" type="email" required placeholder="you@example.com">
-          <label for="phone">Contact number</label><input id="phone" v-model="form.phone" autocomplete="tel" type="tel" placeholder="+63 9XX XXX XXXX">
-          <label for="message">Message *</label><textarea id="message" v-model="form.message" required rows="4" placeholder="Tell us what you'd like to know"></textarea>
+          <label for="message">Message * <small>At least 10 characters</small></label><textarea id="message" v-model="form.message" required minlength="10" rows="4" placeholder="Tell us what you'd like to know"></textarea>
           <p v-if="error" class="form-error" role="alert">{{ error }}</p><p v-if="success" class="form-success" role="status">{{ success }}</p>
           <button class="btn-primary full-btn" type="submit">Submit inquiry ↗</button>
-          <small class="privacy-note">Demo only: this form stores inquiries in temporary frontend state and does not send email or save to a database.</small>
+          <small class="privacy-note">You must be logged in to submit an inquiry. It will be sent from your KayaHomes account.</small>
         </form>
       </section>
     </div>

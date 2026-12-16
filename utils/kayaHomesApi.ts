@@ -41,6 +41,62 @@ export type BackendProperty = {
   }
 }
 
+export type BackendPropertyType = {
+  id: number
+  code: string
+  name: string
+  requiresFloorArea: boolean
+  requiresLotArea: boolean
+  requiresRooms: boolean
+}
+
+export type BackendListingType = {
+  id: number
+  code: string
+  name: string
+  priceUnit: string
+}
+
+export type BackendInquiry = {
+  id: number
+  message: string
+  inquiryStatus: string
+  createdAt: string
+  updatedAt: string
+  property: BackendProperty
+  user: { id: number; fullName: string; email: string; phone: string | null }
+}
+
+export type BackendViewing = {
+  id: number
+  scheduledAt: string
+  status: string
+  consumerNote?: string | null
+  cancellationReason?: string | null
+  createdAt: string
+  updatedAt?: string
+  cancelledAt?: string | null
+  confirmedAt?: string | null
+  property: BackendProperty
+  consumer: { id: number; fullName: string; email: string; phone: string | null }
+}
+
+export type CreatePropertyInput = {
+  title: string
+  description: string
+  price: string
+  propertyTypeId: number
+  listingTypeId: number
+  barangayId: number
+  floorArea?: string
+  lotArea?: string
+  bedrooms?: number
+  bathrooms?: number
+  addressLine?: string
+  latitude?: string
+  longitude?: string
+}
+
 export type AdminProfessionalDocument = {
   id: number
   documentType: 'PRC_ID' | 'GOVERNMENT_ID' | string
@@ -227,6 +283,12 @@ export function useKayaHomesApi() {
         method: 'GET'
       })
     },
+    getPropertyTypes() {
+      return request<BackendPropertyType[]>('/property-types', { method: 'GET' })
+    },
+    getListingTypes() {
+      return request<BackendListingType[]>('/listing-types', { method: 'GET' })
+    },
     getProperties(query: Record<string, string | number> = {}) {
       const params = new URLSearchParams()
       Object.entries(query).forEach(([key, value]) => params.set(key, String(value)))
@@ -249,10 +311,20 @@ export function useKayaHomesApi() {
         authenticated: true
       })
     },
-    createProperty(input: Record<string, unknown>) {
+    createProperty(input: CreatePropertyInput) {
       return request<BackendProperty>('/properties', {
         method: 'POST',
         body: input,
+        authenticated: true
+      })
+    },
+    uploadPropertyImage(propertyId: number, file: File) {
+      const body = new FormData()
+      body.append('file', file)
+
+      return request<unknown>(`/properties/${propertyId}/images`, {
+        method: 'POST',
+        body,
         authenticated: true
       })
     },
@@ -294,7 +366,7 @@ export function useKayaHomesApi() {
       })
     },
     getReceivedInquiries(query: Record<string, string | number> = {}) {
-      return request<unknown>(`/inquiries/received${queryString(query)}`, {
+      return request<{ data: BackendInquiry[]; total: number }>(`/inquiries/received${queryString(query)}`, {
         method: 'GET',
         authenticated: true
       })
@@ -320,7 +392,7 @@ export function useKayaHomesApi() {
       })
     },
     getReceivedViewings(query: Record<string, string | number> = {}) {
-      return request<unknown>(`/viewings/received${queryString(query)}`, {
+      return request<{ data: BackendViewing[]; total: number }>(`/viewings/received${queryString(query)}`, {
         method: 'GET',
         authenticated: true
       })
@@ -394,11 +466,20 @@ export function useKayaHomesApi() {
 
 export function apiErrorMessage(error: unknown) {
   if (typeof error === 'object' && error !== null && 'data' in error) {
-    const data = (error as { data?: { message?: unknown } }).data
-    if (typeof data?.message === 'string') return data.message
-    if (Array.isArray(data?.message) && data.message.every(item => typeof item === 'string')) {
-      return data.message.join(' ')
+    const data = (error as { data?: { message?: unknown; problems?: unknown } }).data
+    const messages: string[] = []
+    if (typeof data?.message === 'string') messages.push(data.message)
+    if (Array.isArray(data?.message)) {
+      messages.push(...data.message.filter((item): item is string => typeof item === 'string'))
     }
+    if (Array.isArray(data?.problems)) {
+      for (const problem of data.problems) {
+        if (typeof problem === 'string') messages.push(problem)
+        else if (typeof problem === 'object' && problem !== null && 'message' in problem
+          && typeof problem.message === 'string') messages.push(problem.message)
+      }
+    }
+    if (messages.length) return [...new Set(messages)].join(' ')
   }
 
   return error instanceof Error ? error.message : 'The API request failed.'

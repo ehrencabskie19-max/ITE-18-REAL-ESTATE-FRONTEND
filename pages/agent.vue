@@ -1,30 +1,64 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { useRealEstateStore, type ViewingAppointment, type ViewingAppointmentStatus } from '../stores/realEstate'
-import { apiErrorMessage, useKayaHomesApi } from '../utils/kayaHomesApi'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRealEstateStore, type Property, type ViewingAppointment, type ViewingAppointmentStatus } from '../stores/realEstate'
+import {
+  apiErrorMessage,
+  useKayaHomesApi,
+  type AuthenticatedUserResponse,
+  type BackendInquiry,
+  type BackendListingType,
+  type BackendProperty,
+  type BackendPropertyType,
+  type BackendViewing,
+  type CreatePropertyInput
+} from '../utils/kayaHomesApi'
 
 useHead({ title: 'Agent workspace | KayaHomes' })
 
 const store = useRealEstateStore()
 const api = useKayaHomesApi()
 const liveStatus = ref('')
-const selectedProfileId = ref(1)
-const selectedProfile = computed(() => store.professionalProfiles.find(profile => profile.id === selectedProfileId.value))
-const assignedProperties = computed(() => store.properties.filter(property => property.professional_id === selectedProfileId.value))
-const propertyIds = computed(() => new Set(assignedProperties.value.map(property => property.id)))
+const agentName = ref('Agent')
+const assignedProperties = computed(() => store.properties)
 const assignedInquiries = computed(() => store.inquiries
-  .filter(inquiry => inquiry.professional_id === selectedProfileId.value)
   .map(inquiry => ({
     ...inquiry,
     property: store.properties.find(property => property.id === inquiry.property_id),
     customer: store.users.find(user => user.id === inquiry.user_id)
   })))
 const assignedAppointments = computed(() => store.viewingAppointments
-  .filter(appointment => propertyIds.value.has(appointment.property_id))
   .map(appointment => ({
     appointment,
     property: store.properties.find(property => property.id === appointment.property_id)
   })))
+
+const propertyTypes = ref<BackendPropertyType[]>([])
+const listingTypes = ref<BackendListingType[]>([])
+const provinces = ref<Array<{ id: number; name: string }>>([])
+const cities = ref<Array<{ id: number; provinceId: number; name: string }>>([])
+const barangays = ref<Array<{ id: number; cityMunicipalityId: number; name: string }>>([])
+const selectedPropertyType = computed(() => propertyTypes.value.find(type => type.id === Number(listingForm.propertyTypeId)))
+const photos = ref<File[]>([])
+const photoError = ref('')
+const listingMessage = ref('')
+const listingBusy = ref(false)
+const draftPropertyId = ref<number | null>(null)
+const uploadedPhotoCount = ref(0)
+const listingForm = reactive({
+  title: '',
+  description: '',
+  price: '',
+  propertyTypeId: '',
+  listingTypeId: '',
+  provinceId: '',
+  cityId: '',
+  barangayId: '',
+  floorArea: '',
+  lotArea: '',
+  bedrooms: '',
+  bathrooms: '',
+  addressLine: ''
+})
 
 function listingImage(propertyId: number) {
   return store.propertyImages
@@ -40,12 +74,280 @@ function formatPrice(price: number) {
   }).format(price)
 }
 
+function userFromResponse(response: AuthenticatedUserResponse) {
+  return 'user' in response ? response.user : response
+}
+
+function mapPropertyStatus(code: string): Property['listing_status'] {
+  const status = code.toLowerCase()
+  if (status === 'available' || status === 'sold' || status === 'rented' || status === 'draft'
+    || status === 'pending_review' || status === 'rejected' || status === 'inactive') return status
+  return 'inactive'
+}
+
+function mapBackendProperty(item: BackendProperty): Property {
+  const location = item.barangay
+  const address = [
+    item.addressLine,
+    location.name,
+    location.cityMunicipality.name,
+    location.cityMunicipality.province.name
+  ].filter((part): part is string => Boolean(part?.trim()))
+
+  return {
+    id: item.id,
+    professional_id: item.professional.id,
+    tenant_id: null,
+    barangay_id: location.id,
+    title: item.title,
+    description: item.description,
+    listing_type: item.typeAndStatus.listingType.code.toLowerCase() as Property['listing_type'],
+    property_type: item.propertyType.code.toLowerCase() as Property['property_type'],
+    price: Number(item.price),
+    floor_area: Number(item.floorArea || 0),
+    lot_area: Number(item.lotArea || 0),
+    bedrooms: item.bedrooms || 0,
+    bathrooms: item.bathrooms || 0,
+    address_line: address.join(', '),
+    latitude: item.latitude === null ? null : Number(item.latitude),
+    longitude: item.longitude === null ? null : Number(item.longitude),
+    listing_status: mapPropertyStatus(item.typeAndStatus.listingStatus.code),
+    created_at: item.createdAt,
+    updated_at: item.updatedAt
+  }
+}
+
+function applyProperties(items: BackendProperty[]) {
+  store.properties = items.map(mapBackendProperty)
+  store.propertyImages = items.flatMap(item => item.images.map(image => ({
+    id: image.id,
+    property_id: item.id,
+    image_url: image.imageUrl,
+    display_order: image.displayOrder,
+    created_at: item.createdAt
+  })))
+}
+
+async function refreshMyProperties() {
+  const response = await api.getMineProperties({ limit: 100 })
+  applyProperties(response.data)
+}
+
+function mapInquiryStatus(status: string): 'new' | 'contacted' | 'closed' {
+  const normalized = status.toLowerCase()
+  if (normalized === 'new') return 'new'
+  if (normalized === 'responded' || normalized === 'contacted') return 'contacted'
+  return 'closed'
+}
+
+function mapViewing(viewing: BackendViewing): ViewingAppointment {
+  const statusMap: Record<string, ViewingAppointmentStatus> = {
+    REQUESTED: 'pending',
+    CONFIRMED: 'confirmed',
+    DECLINED: 'reschedule_requested',
+    CANCELLED: 'cancelled',
+    COMPLETED: 'confirmed',
+    NO_SHOW: 'cancelled'
+  }
+  const scheduledAt = new Date(viewing.scheduledAt)
+  const date = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(scheduledAt)
+  const time = new Intl.DateTimeFormat('en-PH', {
+    timeZone: 'Asia/Manila',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true
+  }).format(scheduledAt)
+
+  return {
+    id: viewing.id,
+    property_id: viewing.property.id,
+    name: viewing.consumer.fullName,
+    email: viewing.consumer.email,
+    phone: viewing.consumer.phone || '',
+    preferred_date: date,
+    preferred_time: time,
+    note: viewing.consumerNote || '',
+    status: statusMap[viewing.status] || 'pending',
+    backend_status: viewing.status,
+    agent_note: viewing.cancellationReason || '',
+    created_at: viewing.createdAt,
+    updated_at: viewing.updatedAt || viewing.cancelledAt || viewing.confirmedAt || viewing.createdAt
+  }
+}
+
+function mapInquiries(inquiries: BackendInquiry[]) {
+  const uniqueUsers = new Map(inquiries.map(inquiry => [inquiry.user.id, inquiry.user]))
+  store.users = [
+    ...store.users.filter(user => user.role !== 'user'),
+    ...[...uniqueUsers.values()].map(user => ({
+      id: user.id,
+      name: user.fullName,
+      email: user.email,
+      phone_number: user.phone || '',
+      role: 'user' as const,
+      account_status: 'active' as const,
+      created_at: '',
+      updated_at: ''
+    }))
+  ]
+  store.inquiries = inquiries.map(inquiry => ({
+    id: inquiry.id,
+    property_id: inquiry.property.id,
+    user_id: inquiry.user.id,
+    professional_id: inquiry.property.professional.id,
+    message: inquiry.message,
+    inquiry_status: mapInquiryStatus(inquiry.inquiryStatus),
+    created_at: inquiry.createdAt,
+    updated_at: inquiry.updatedAt
+  }))
+}
+
+async function loadCities() {
+  cities.value = []
+  barangays.value = []
+  listingForm.cityId = ''
+  listingForm.barangayId = ''
+  if (!listingForm.provinceId) return
+  try {
+    cities.value = await api.getCities(Number(listingForm.provinceId))
+  } catch (error) {
+    liveStatus.value = apiErrorMessage(error)
+  }
+}
+
+async function loadBarangays() {
+  barangays.value = []
+  listingForm.barangayId = ''
+  if (!listingForm.cityId) return
+  try {
+    barangays.value = await api.getBarangays(Number(listingForm.cityId))
+  } catch (error) {
+    liveStatus.value = apiErrorMessage(error)
+  }
+}
+
+function selectPhotos(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
+  const invalidFile = files.find(file => !allowedTypes.has(file.type) || file.size > 5 * 1024 * 1024)
+  if (invalidFile) {
+    photos.value = []
+    photoError.value = invalidFile.size > 5 * 1024 * 1024
+      ? `${invalidFile.name} exceeds the 5 MB limit.`
+      : `${invalidFile.name} is not a JPEG, PNG, or WebP image.`
+    input.value = ''
+    return
+  }
+  photos.value = files
+  photoError.value = ''
+  listingMessage.value = ''
+  input.value = ''
+}
+
+function resetListingForm() {
+  Object.assign(listingForm, {
+    title: '',
+    description: '',
+    price: '',
+    propertyTypeId: '',
+    listingTypeId: '',
+    provinceId: '',
+    cityId: '',
+    barangayId: '',
+    floorArea: '',
+    lotArea: '',
+    bedrooms: '',
+    bathrooms: '',
+    addressLine: ''
+  })
+  cities.value = []
+  barangays.value = []
+  photos.value = []
+  photoError.value = ''
+  draftPropertyId.value = null
+  uploadedPhotoCount.value = 0
+}
+
+async function createAndSubmitListing() {
+  listingMessage.value = ''
+  photoError.value = ''
+  if (photos.value.length < 3) {
+    photoError.value = 'Add at least 3 photos before submitting this listing.'
+    return
+  }
+  if (!listingForm.barangayId) {
+    liveStatus.value = 'Select a province, city/municipality, and barangay.'
+    return
+  }
+
+  listingBusy.value = true
+  liveStatus.value = ''
+  try {
+    if (draftPropertyId.value === null) {
+      const propertyType = selectedPropertyType.value
+      const input: CreatePropertyInput = {
+        title: listingForm.title.trim(),
+        description: listingForm.description.trim(),
+        price: listingForm.price,
+        propertyTypeId: Number(listingForm.propertyTypeId),
+        listingTypeId: Number(listingForm.listingTypeId),
+        barangayId: Number(listingForm.barangayId),
+        ...(listingForm.floorArea ? { floorArea: listingForm.floorArea } : {}),
+        ...(listingForm.lotArea ? { lotArea: listingForm.lotArea } : {}),
+        ...(propertyType?.requiresRooms ? {
+          bedrooms: Number(listingForm.bedrooms),
+          bathrooms: Number(listingForm.bathrooms)
+        } : {}),
+        ...(listingForm.addressLine.trim() ? { addressLine: listingForm.addressLine.trim() } : {})
+      }
+      const created = await api.createProperty(input)
+      draftPropertyId.value = created.id
+    }
+
+    while (uploadedPhotoCount.value < photos.value.length) {
+      const file = photos.value[uploadedPhotoCount.value]
+      if (!file) break
+      await api.uploadPropertyImage(draftPropertyId.value, file)
+      uploadedPhotoCount.value += 1
+    }
+
+    await api.submitProperty(draftPropertyId.value)
+    listingMessage.value = 'Listing submitted for review.'
+    resetListingForm()
+    try {
+      await refreshMyProperties()
+    } catch (error) {
+      liveStatus.value = `Listing submitted, but your portfolio could not refresh: ${apiErrorMessage(error)}`
+    }
+  } catch (error) {
+    liveStatus.value = apiErrorMessage(error)
+  } finally {
+    listingBusy.value = false
+  }
+}
+
 async function saveAppointment(appointment: ViewingAppointment) {
   try {
-    if (appointment.status === 'confirmed') await api.updateViewing(appointment.id, 'confirm')
-    else if (appointment.status === 'cancelled') await api.updateViewing(appointment.id, 'cancel')
-    else if (appointment.status === 'reschedule_requested') await api.updateViewing(appointment.id, 'decline')
-    else store.updateViewingAppointment(appointment.id, appointment.status, appointment.agent_note)
+    if (appointment.status === 'confirmed' && appointment.backend_status !== 'CONFIRMED') {
+      await api.updateViewing(appointment.id, 'confirm')
+      appointment.backend_status = 'CONFIRMED'
+    } else if (appointment.status === 'reschedule_requested' && appointment.backend_status !== 'DECLINED') {
+      await api.updateViewing(appointment.id, 'decline')
+      appointment.backend_status = 'DECLINED'
+    } else if (appointment.status === 'cancelled'
+      && appointment.backend_status !== 'CANCELLED'
+      && appointment.backend_status !== 'DECLINED') {
+      const action = appointment.backend_status === 'CONFIRMED' ? 'cancel' : 'decline'
+      await api.updateViewing(appointment.id, action)
+      appointment.backend_status = action === 'cancel' ? 'CANCELLED' : 'DECLINED'
+    }
+    store.updateViewingAppointment(appointment.id, appointment.status, appointment.agent_note)
   } catch (error) {
     liveStatus.value = apiErrorMessage(error)
   }
@@ -57,6 +359,10 @@ async function setAppointmentStatus(appointment: ViewingAppointment, event: Even
   await saveAppointment(appointment)
 }
 
+function emailHref(email: string) {
+  return email ? `mailto:${email}` : undefined
+}
+
 function logout() {
   api.logout()
   return navigateTo('/')
@@ -64,76 +370,22 @@ function logout() {
 
 onMounted(async () => {
   try {
-    await store.loadPublicData()
-    const [properties, inquiries, viewings] = await Promise.all([
+    const [userResponse, properties, inquiries, viewings, types, listingTypeOptions, provinceOptions] = await Promise.all([
+      api.getCurrentUser(),
       api.getMineProperties({ limit: 100 }),
       api.getReceivedInquiries({ limit: 100 }),
-      api.getReceivedViewings({ limit: 100 })
+      api.getReceivedViewings({ limit: 100 }),
+      api.getPropertyTypes(),
+      api.getListingTypes(),
+      api.getProvinces()
     ])
-
-    const backendProperties = properties.data
-    if (backendProperties.length) {
-      store.properties = backendProperties.map(item => ({
-        id: item.id,
-        professional_id: item.professional.id,
-        tenant_id: null,
-        barangay_id: item.barangay.id,
-        title: item.title,
-        description: item.description,
-        listing_type: item.typeAndStatus.listingType.code.toLowerCase() as 'sale' | 'rent',
-        property_type: item.propertyType.code.toLowerCase() as 'house' | 'condo' | 'apartment' | 'lot',
-        price: Number(item.price),
-        floor_area: Number(item.floorArea || 0),
-        lot_area: Number(item.lotArea || 0),
-        bedrooms: item.bedrooms || 0,
-        bathrooms: item.bathrooms || 0,
-        address_line: item.addressLine || item.barangay.name,
-        latitude: item.latitude === null ? null : Number(item.latitude),
-        longitude: item.longitude === null ? null : Number(item.longitude),
-        listing_status: 'available',
-        created_at: item.createdAt,
-        updated_at: item.updatedAt
-      }))
-    }
-
-    const inquiryData = (inquiries as { data: Array<Record<string, any>> }).data
-    store.inquiries = inquiryData.map(inquiry => ({
-      id: inquiry.id,
-      property_id: inquiry.property.id,
-      user_id: inquiry.user.id,
-      professional_id: selectedProfileId.value,
-      message: inquiry.message,
-      inquiry_status: String(inquiry.inquiryStatus).toLowerCase() === 'new' ? 'new' : String(inquiry.inquiryStatus).toLowerCase() === 'responded' ? 'contacted' : 'closed',
-      created_at: inquiry.createdAt,
-      updated_at: inquiry.updatedAt
-    }))
-
-    const viewingData = (viewings as { data: Array<Record<string, any>> }).data
-    store.viewingAppointments = viewingData.map(viewing => {
-      const date = new Date(viewing.scheduledAt)
-      const statusMap: Record<string, ViewingAppointmentStatus> = {
-        REQUESTED: 'pending',
-        CONFIRMED: 'confirmed',
-        DECLINED: 'reschedule_requested',
-        CANCELLED: 'cancelled',
-        COMPLETED: 'confirmed',
-        NO_SHOW: 'cancelled'
-      }
-      return {
-        id: viewing.id,
-        property_id: viewing.property.id,
-        name: viewing.consumer.fullName,
-        email: '',
-        phone: viewing.consumer.phone || '',
-        preferred_date: date.toISOString().slice(0, 10),
-        preferred_time: date.toISOString().slice(11, 16),
-        note: viewing.consumerNote || '',
-        status: statusMap[String(viewing.status)] || 'pending',
-        agent_note: viewing.cancellationReason || '',
-        created_at: viewing.createdAt,
-        updated_at: viewing.cancelledAt || viewing.confirmedAt || viewing.createdAt
-      }
-    })
+    agentName.value = userFromResponse(userResponse).fullName
+    propertyTypes.value = types.filter(type => type)
+    listingTypes.value = listingTypeOptions
+    provinces.value = provinceOptions
+    applyProperties(properties.data)
+    mapInquiries(inquiries.data)
+    store.viewingAppointments = viewings.data.map(mapViewing)
   } catch (error) {
     liveStatus.value = apiErrorMessage(error)
   }
@@ -154,18 +406,10 @@ onMounted(async () => {
     <main class="agent-main">
       <section class="welcome">
         <div>
-          <span class="eyebrow">AGENT PORTAL · DEMO</span>
-          <h1>Welcome{{ selectedProfile?.user_id ? `, ${store.users.find(user => user.id === selectedProfile.user_id)?.name || 'agent'}` : '' }}.</h1>
-          <p>Manage your sample property listings and follow up on customer activity.</p>
+          <span class="eyebrow">AGENT PORTAL</span>
+          <h1>Welcome, {{ agentName }}.</h1>
+          <p>Manage your listings and follow up on customer activity.</p>
         </div>
-        <label class="profile-select">
-          Demo agent
-          <select v-model.number="selectedProfileId">
-            <option v-for="profile in store.professionalProfiles" :key="profile.id" :value="profile.id">
-              {{ store.users.find(user => user.id === profile.user_id)?.name || profile.agency_name }}
-            </option>
-          </select>
-        </label>
       </section>
 
       <section class="summary-grid" aria-label="Agent activity summary">
@@ -196,6 +440,78 @@ onMounted(async () => {
       </section>
 
       <section class="agent-panel">
+        <div class="panel-heading"><div><span class="eyebrow">NEW LISTING</span><h2>Create a property listing</h2></div></div>
+        <form class="listing-form" @submit.prevent="createAndSubmitListing">
+          <label>Title
+            <input v-model.trim="listingForm.title" required minlength="5" maxlength="100" placeholder="5–100 characters">
+          </label>
+          <label>Description
+            <textarea v-model.trim="listingForm.description" required minlength="20" maxlength="5000" rows="4" placeholder="At least 20 characters"></textarea>
+          </label>
+          <div class="form-grid">
+            <label>Price (PHP)
+              <input v-model="listingForm.price" type="number" min="0.01" step="0.01" required>
+            </label>
+            <label>Listing type
+              <select v-model="listingForm.listingTypeId" required>
+                <option value="" disabled>Select sale or rent</option>
+                <option v-for="type in listingTypes" :key="type.id" :value="String(type.id)">{{ type.name }}</option>
+              </select>
+            </label>
+            <label>Property type
+              <select v-model="listingForm.propertyTypeId" required>
+                <option value="" disabled>Select property type</option>
+                <option v-for="type in propertyTypes" :key="type.id" :value="String(type.id)">{{ type.name }}</option>
+              </select>
+            </label>
+            <label v-if="selectedPropertyType?.requiresFloorArea">Floor area (m²)
+              <input v-model="listingForm.floorArea" type="number" min="0.01" step="0.01" required>
+            </label>
+            <label v-if="selectedPropertyType?.requiresLotArea">Lot area (m²)
+              <input v-model="listingForm.lotArea" type="number" min="0.01" step="0.01" required>
+            </label>
+            <label v-if="selectedPropertyType?.requiresRooms">Bedrooms
+              <input v-model="listingForm.bedrooms" type="number" min="0" step="1" required>
+            </label>
+            <label v-if="selectedPropertyType?.requiresRooms">Bathrooms
+              <input v-model="listingForm.bathrooms" type="number" min="0" step="1" required>
+            </label>
+            <label>Province
+              <select v-model="listingForm.provinceId" required @change="loadCities">
+                <option value="" disabled>Select province</option>
+                <option v-for="province in provinces" :key="province.id" :value="String(province.id)">{{ province.name }}</option>
+              </select>
+            </label>
+            <label>City / municipality
+              <select v-model="listingForm.cityId" required :disabled="!cities.length" @change="loadBarangays">
+                <option value="" disabled>Select city / municipality</option>
+                <option v-for="city in cities" :key="city.id" :value="String(city.id)">{{ city.name }}</option>
+              </select>
+            </label>
+            <label>Barangay
+              <select v-model="listingForm.barangayId" required :disabled="!barangays.length">
+                <option value="" disabled>Select barangay</option>
+                <option v-for="barangay in barangays" :key="barangay.id" :value="String(barangay.id)">{{ barangay.name }}</option>
+              </select>
+            </label>
+            <label>Address (optional)
+              <input v-model.trim="listingForm.addressLine" maxlength="255">
+            </label>
+          </div>
+          <label>Property photos (JPEG, PNG or WebP; up to 5 MB each)
+            <input type="file" accept="image/jpeg,image/png,image/webp" multiple required :disabled="draftPropertyId !== null" @change="selectPhotos">
+          </label>
+          <p class="form-help">At least 3 photos are required. {{ photos.length }} selected; {{ uploadedPhotoCount }} uploaded.</p>
+          <p v-if="photoError" class="form-error" role="alert">{{ photoError }}</p>
+          <p v-if="listingMessage" class="form-success" role="status">{{ listingMessage }}</p>
+          <p v-if="draftPropertyId !== null" class="form-help">Draft #{{ draftPropertyId }} is saved. Upload progress is retained if an image upload fails; retry to continue.</p>
+          <button class="submit-listing" type="submit" :disabled="listingBusy">
+            {{ listingBusy ? 'Uploading and submitting…' : draftPropertyId !== null ? 'Retry and submit listing' : 'Create draft and submit for review' }}
+          </button>
+        </form>
+      </section>
+
+      <section class="agent-panel">
         <div class="panel-heading"><div><span class="eyebrow">CUSTOMER ACTIVITY</span><h2>Inquiries</h2></div></div>
         <p v-if="!assignedInquiries.length" class="empty-state">No customer inquiries for this agent yet.</p>
         <article v-for="inquiry in assignedInquiries" :key="inquiry.id" class="activity-card">
@@ -214,7 +530,7 @@ onMounted(async () => {
         <article v-for="{ appointment, property } in assignedAppointments" :key="appointment.id" class="activity-card">
           <div class="activity-heading">
             <div><strong>{{ appointment.name }}</strong><small>{{ property?.title || 'Property listing' }} · {{ appointment.preferred_date }} at {{ appointment.preferred_time }}</small></div>
-            <a :href="`mailto:${appointment.email}`">{{ appointment.email }}</a>
+            <a v-if="appointment.email" :href="emailHref(appointment.email)">{{ appointment.email }}</a>
           </div>
           <p v-if="appointment.note">{{ appointment.note }}</p>
           <div class="appointment-controls">
@@ -243,9 +559,10 @@ onMounted(async () => {
 .brand{display:flex;align-items:center;gap:11px;color:var(--ink);font-size:15px;font-weight:700}.brand small{display:block;margin-top:3px;color:var(--muted);font-size:10px;font-weight:500;letter-spacing:2px}.brand-mark{display:grid;place-items:center;width:42px;height:42px;border:1px solid var(--green);color:var(--green)}
 .agent-header nav{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}.agent-header nav a,.agent-header nav button{padding:10px 12px;border-radius:4px;color:var(--green);font-size:14px;font-weight:700}.agent-header nav a:hover,.agent-header nav a:focus-visible,.agent-header nav button:hover,.agent-header nav button:focus-visible{background:#edf2ed;outline-color:var(--green)}.agent-header nav button{cursor:pointer}.agent-header nav .logout-link{border:1px solid var(--line);background:#fff}.activity-card>a,.activity-heading>a{color:var(--green);font-size:10px;font-weight:700}
 .agent-main{width:min(980px,90%);margin:0 auto;padding:42px 0 64px}
-.welcome{display:flex;align-items:end;justify-content:space-between;gap:20px;margin-bottom:22px}.eyebrow{color:var(--green);font-size:9px;font-weight:700;letter-spacing:1.4px}.welcome h1{margin:6px 0;font-size:36px}.welcome p{margin:0;color:#59635c;font-size:12px}.profile-select{display:grid;gap:6px;color:var(--muted);font-size:10px;font-weight:700}.profile-select select,.appointment-controls select,.appointment-controls input{min-width:190px;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:11px}
+.welcome{display:flex;align-items:end;justify-content:space-between;gap:20px;margin-bottom:22px}.eyebrow{color:var(--green);font-size:9px;font-weight:700;letter-spacing:1.4px}.welcome h1{margin:6px 0;font-size:36px}.welcome p{margin:0;color:#59635c;font-size:12px}.appointment-controls select,.appointment-controls input{min-width:190px;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:11px}
 .summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:22px}.summary-grid article{display:grid;gap:8px;padding:16px;border:1px solid var(--line);background:#fff}.summary-grid span{color:var(--muted);font-size:10px}.summary-grid strong{font-size:22px}
 .agent-panel{margin-bottom:18px;padding:22px;border:1px solid var(--line);background:#fff}.panel-heading{margin-bottom:14px}.panel-heading h2{margin:5px 0 0;font-size:18px}.empty-state{margin:0;color:var(--muted);font-size:11px}.listing-row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:13px 0;border-top:1px solid var(--line)}.listing-row>div,.activity-heading>div{display:grid;gap:5px}.listing-row strong,.activity-heading strong{font-size:12px}.listing-row small,.activity-heading small{color:var(--muted);font-size:10px}.listing-image{width:78px;height:68px;flex:none;object-fit:cover}.listing-details{flex:1;min-width:0}.listing-title-line{display:flex;align-items:center;gap:9px}.listing-status{padding:4px 7px;background:#edf5ef;color:#246c36;font-size:8px;font-weight:700;text-transform:capitalize}.listing-status.status-sold,.listing-status.status-rented{background:#f4f1e9;color:#6d5b37}.listing-features{display:flex;gap:9px;color:var(--muted);font-size:9px}.listing-price{font-size:11px;font-weight:700;white-space:nowrap}.listing-price small{font-size:9px;font-weight:400}
 .activity-card{padding:14px 0;border-top:1px solid var(--line)}.activity-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.activity-card p{color:#4e5752;font-size:11px;line-height:1.6}.status{padding:6px 8px;background:#f4f1e9;color:#6d5b37;font-size:9px;text-transform:capitalize}.appointment-controls{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.appointment-controls label{display:grid;gap:5px;color:var(--muted);font-size:9px;font-weight:700}.appointment-controls button{border:0;padding:10px 12px;background:var(--green);color:#fff;font-size:10px;font-weight:700}
-@media(max-width:640px){.agent-header{min-height:0;padding:12px 5%;align-items:flex-start;flex-direction:column;gap:10px}.agent-header nav{width:100%;justify-content:flex-start;gap:4px}.agent-header nav a{padding:9px 10px;font-size:14px}.agent-main{width:92%;padding:30px 0 48px}.welcome{align-items:stretch;flex-direction:column}.welcome h1{font-size:30px}.summary-grid{grid-template-columns:1fr}.agent-panel{padding:17px}.activity-heading,.listing-row{align-items:flex-start;flex-direction:column}.listing-row{gap:9px}.listing-image{width:100%;height:160px}.listing-price{padding-top:2px}.profile-select select{width:100%}}
+.listing-form{display:grid;gap:12px}.listing-form>label,.listing-form .form-grid>label{display:grid;gap:6px;color:var(--muted);font-size:10px;font-weight:700}.listing-form input,.listing-form textarea,.listing-form select{width:100%;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:12px}.listing-form input[type=file]{padding:8px}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-help{margin:0;color:var(--muted);font-size:10px;line-height:1.5}.form-error{margin:0;color:#9a342d;font-size:11px}.form-success{margin:0;color:#246c36;font-size:11px}.submit-listing{justify-self:start;border:0;padding:11px 15px;background:var(--green);color:#fff;font-size:11px;font-weight:700;cursor:pointer}.submit-listing:disabled{opacity:.6;cursor:wait}
+@media(max-width:640px){.agent-header{min-height:0;padding:12px 5%;align-items:flex-start;flex-direction:column;gap:10px}.agent-header nav{width:100%;justify-content:flex-start;gap:4px}.agent-header nav a{padding:9px 10px;font-size:14px}.agent-main{width:92%;padding:30px 0 48px}.welcome{align-items:stretch;flex-direction:column}.welcome h1{font-size:30px}.summary-grid{grid-template-columns:1fr}.agent-panel{padding:17px}.activity-heading,.listing-row{align-items:flex-start;flex-direction:column}.listing-row{gap:9px}.listing-image{width:100%;height:160px}.listing-price{padding-top:2px}.form-grid{grid-template-columns:1fr}}
 </style>
