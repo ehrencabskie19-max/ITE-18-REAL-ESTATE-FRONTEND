@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRealEstateStore, type Property } from '../stores/realEstate'
-import { apiErrorMessage, useKayaHomesApi } from '../utils/kayaHomesApi'
+import { apiErrorMessage, useKayaHomesApi, type BackendInquiry, type BackendViewing } from '../utils/kayaHomesApi'
 
 useHead({ title: 'Customer home | KayaHomes' })
+definePageMeta({ middleware: 'auth', requiredRole: 'CONSUMER' })
 
 const store = useRealEstateStore()
 const api = useKayaHomesApi()
 const liveStatus = ref('')
+const myInquiries = ref<BackendInquiry[]>([])
+const myViewings = ref<BackendViewing[]>([])
+const activityLoading = ref(true)
 const savedProperties = computed(() => store.properties.filter(property => store.isFavorite(property.id)))
 const searchQuery = ref('')
 const propertyTypeFilter = ref('all')
@@ -23,9 +27,6 @@ const finance = ref({
 })
 const selectedProperty = ref<Property | null>(null)
 const appointmentForm = reactive({
-  name: '',
-  email: '',
-  phone: '',
   preferred_date: '',
   preferred_time: '',
   note: ''
@@ -104,9 +105,6 @@ function formatPrice(price: number) {
 
 function openPropertyDetails(property: Property) {
   selectedProperty.value = property
-  appointmentForm.name = ''
-  appointmentForm.email = ''
-  appointmentForm.phone = ''
   appointmentForm.preferred_date = ''
   appointmentForm.preferred_time = ''
   appointmentForm.note = ''
@@ -126,6 +124,8 @@ async function toggleBackendFavorite(propertyId: number) {
 
 function logout() {
   api.logout()
+  store.favorites = []
+  store.onlyFavorites = false
   return navigateTo('/')
 }
 
@@ -134,17 +134,8 @@ async function submitViewingRequest() {
   appointmentSuccess.value = ''
   if (!selectedProperty.value) return
 
-  if (!appointmentForm.name.trim() || !appointmentForm.email.trim() || !appointmentForm.phone.trim()
-    || !appointmentForm.preferred_date || !appointmentForm.preferred_time) {
-    appointmentError.value = 'Complete your contact details and preferred viewing date and time.'
-    return
-  }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(appointmentForm.email.trim())) {
-    appointmentError.value = 'Enter a valid email address.'
-    return
-  }
-  if (!/^[0-9+\-()\s]{7,20}$/.test(appointmentForm.phone.trim())) {
-    appointmentError.value = 'Enter a valid contact number.'
+  if (!appointmentForm.preferred_date || !appointmentForm.preferred_time) {
+    appointmentError.value = 'Choose a preferred viewing date and time.'
     return
   }
   if (appointmentForm.preferred_date < minAppointmentDate) {
@@ -154,30 +145,45 @@ async function submitViewingRequest() {
 
   try {
     const scheduledAt = new Date(`${appointmentForm.preferred_date}T${appointmentForm.preferred_time}:00+08:00`).toISOString()
-    await api.updateMe({
-      fullName: appointmentForm.name.trim(),
-      phone: appointmentForm.phone.trim()
-    })
     await api.bookViewing(selectedProperty.value.id, scheduledAt, appointmentForm.note.trim())
     appointmentSuccess.value = 'Your viewing request has been sent to the agent.'
+    try {
+      const response = await api.getMineViewings({ limit: 100 })
+      myViewings.value = response.data
+    } catch (error) {
+      liveStatus.value = `Your viewing was sent, but the list could not refresh: ${apiErrorMessage(error)}`
+    }
   } catch (error) {
     appointmentError.value = apiErrorMessage(error)
   }
 }
 
 onMounted(async () => {
-  try {
-    await store.loadPublicData()
-    const favorites = await api.getFavorites()
-    store.favorites = favorites.data.map(item => ({
-      user_id: 4,
-      property_id: item.property.id,
-      created_at: new Date().toISOString()
-    }))
-  } catch (error) {
-    liveStatus.value = apiErrorMessage(error)
-  }
+  const [propertiesResult, favoritesResult, inquiriesResult, viewingsResult] = await Promise.allSettled([
+    store.loadPublicData(),
+    store.loadFavorites(),
+    api.getMineInquiries({ limit: 100 }),
+    api.getMineViewings({ limit: 100 })
+  ])
+  const errors: string[] = []
+  if (propertiesResult.status === 'rejected') errors.push(apiErrorMessage(propertiesResult.reason))
+  if (favoritesResult.status === 'rejected') errors.push(`Saved properties could not be loaded: ${apiErrorMessage(favoritesResult.reason)}`)
+  if (inquiriesResult.status === 'fulfilled') myInquiries.value = inquiriesResult.value.data
+  else errors.push(`Your inquiries could not be loaded: ${apiErrorMessage(inquiriesResult.reason)}`)
+  if (viewingsResult.status === 'fulfilled') myViewings.value = viewingsResult.value.data
+  else errors.push(`Your viewing requests could not be loaded: ${apiErrorMessage(viewingsResult.reason)}`)
+  activityLoading.value = false
+  liveStatus.value = errors.join(' ')
 })
+
+function formatDateTime(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+function formatStatus(status: string) {
+  return status.toLowerCase().replace(/_/g, ' ')
+}
 </script>
 
 <template>
@@ -271,6 +277,41 @@ onMounted(async () => {
             </div>
           </article>
         </div>
+      </section>
+
+      <section class="customer-panel">
+        <div class="section-heading">
+          <div><span class="eyebrow">YOUR ACTIVITY</span><h2>My inquiries</h2></div>
+          <span class="count">{{ myInquiries.length }} total</span>
+        </div>
+        <p v-if="activityLoading" class="empty-state">Loading your inquiries…</p>
+        <p v-else-if="!myInquiries.length" class="empty-state">You haven’t sent any property inquiries yet.</p>
+        <article v-for="inquiry in myInquiries" :key="inquiry.id" class="customer-activity-card">
+          <div class="customer-activity-heading">
+            <strong>{{ inquiry.property.title }}</strong>
+            <span class="activity-status">{{ formatStatus(inquiry.inquiryStatus) }}</span>
+          </div>
+          <small>{{ inquiry.property.addressLine || inquiry.property.barangay.name }} · {{ formatDateTime(inquiry.createdAt) }}</small>
+          <p>{{ inquiry.message }}</p>
+        </article>
+      </section>
+
+      <section class="customer-panel">
+        <div class="section-heading">
+          <div><span class="eyebrow">YOUR SCHEDULE</span><h2>My viewings</h2></div>
+          <span class="count">{{ myViewings.length }} total</span>
+        </div>
+        <p v-if="activityLoading" class="empty-state">Loading your viewing requests…</p>
+        <p v-else-if="!myViewings.length" class="empty-state">You haven’t requested a viewing yet.</p>
+        <article v-for="viewing in myViewings" :key="viewing.id" class="customer-activity-card">
+          <div class="customer-activity-heading">
+            <strong>{{ viewing.property.title }}</strong>
+            <span class="activity-status">{{ formatStatus(viewing.status) }}</span>
+          </div>
+          <small>{{ viewing.property.addressLine || viewing.property.barangay.name }} · {{ formatDateTime(viewing.scheduledAt) }}</small>
+          <p v-if="viewing.consumerNote">{{ viewing.consumerNote }}</p>
+          <p v-if="viewing.cancellationReason" class="activity-note">Update: {{ viewing.cancellationReason }}</p>
+        </article>
       </section>
 
       <section id="listings" class="customer-panel">
@@ -370,10 +411,7 @@ onMounted(async () => {
           </small>
           <form class="viewing-request-form" @submit.prevent="submitViewingRequest">
             <h3>Request a viewing</h3>
-            <p>Send your preferred schedule to the listing agent.</p>
-            <label>Your name<input v-model="appointmentForm.name" required maxlength="120" autocomplete="name"></label>
-            <label>Email address<input v-model="appointmentForm.email" required type="email" autocomplete="email"></label>
-            <label>Phone number<input v-model="appointmentForm.phone" required type="tel" autocomplete="tel"></label>
+            <p>Your request will use the contact details on your KayaHomes account.</p>
             <div class="viewing-request-time">
               <label>Preferred date<input v-model="appointmentForm.preferred_date" required type="date" :min="minAppointmentDate"></label>
               <label>Preferred time<input v-model="appointmentForm.preferred_time" required type="time"></label>
@@ -399,6 +437,7 @@ onMounted(async () => {
 .welcome{margin-bottom:26px;padding:30px;background:#edf2ed;border:1px solid #d5dfd6}.eyebrow{color:var(--green);font-size:9px;font-weight:700;letter-spacing:1.4px}.welcome h1{margin:8px 0;font-size:clamp(30px,5vw,42px)}.welcome h1 em{color:var(--green);font-weight:500}.welcome p{max-width:560px;color:#4e5752;font-size:12px;line-height:1.7}.primary-link{display:inline-block;margin-top:8px;padding:11px 14px;background:var(--green);color:#fff;font-size:10px;font-weight:700}
 .welcome-actions{display:flex;align-items:center;flex-wrap:wrap;gap:14px}.agent-application-link{display:inline-block;margin-top:8px;color:var(--green);font-size:10px;font-weight:700;text-decoration:underline;text-underline-offset:3px}.agent-application-note{display:block;margin-top:9px;color:var(--muted);font-size:9px;line-height:1.5}
 .customer-panel{margin-bottom:18px;padding:22px;border:1px solid var(--line);background:#fff}.section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}.section-heading h2{margin:5px 0 0;font-size:18px}.count{color:var(--muted);font-size:10px}.empty-state{margin:0;color:var(--muted);font-size:11px;line-height:1.6}
+.customer-activity-card{padding:13px 0;border-top:1px solid var(--line)}.customer-activity-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.customer-activity-heading strong{font-size:12px}.customer-activity-card>small{display:block;margin-top:5px;color:var(--muted);font-size:10px}.customer-activity-card p{margin:9px 0 0;color:#4e5752;font-size:11px;line-height:1.5}.customer-activity-card .activity-note{color:#8a6223}.activity-status{padding:5px 8px;background:#f4f1e9;color:#6d5b37;font-size:9px;text-transform:capitalize}
 .property-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.property-card{overflow:hidden;border:1px solid var(--line)}.property-card>img{display:block;width:100%;height:160px;object-fit:cover}.property-info{padding:14px}.property-info h3{margin:7px 0;font-size:14px}.property-info p{color:var(--muted);font-size:10px}.property-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}.property-actions strong{font-size:11px}.property-actions button{border:1px solid var(--line);background:#fff;padding:7px 9px;color:var(--green);font-size:9px}
 .finance-intro{max-width:680px;margin:-5px 0 18px;color:#59635c;font-size:11px;line-height:1.6}.finance-tool{display:grid;grid-template-columns:1.4fr 1fr;border:1px solid var(--line)}.finance-inputs{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:18px}.finance-inputs label{display:grid;gap:6px;color:var(--ink);font-size:10px;font-weight:700}.finance-inputs label small{color:var(--muted);font-size:9px;font-weight:400}.finance-inputs input{width:100%;min-width:0;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:11px}.payment-ratio{grid-column:1/-1}.finance-result{display:flex;flex-direction:column;justify-content:center;padding:20px;background:var(--green);color:#fff}.finance-result>span{color:#d7e2d8;font-size:10px}.finance-result>strong{margin:8px 0 16px;font-size:25px}.finance-result dl{margin:0}.finance-result dl div{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid #ffffff35;font-size:9px}.finance-result dt{color:#d7e2d8}.finance-result dd{margin:0;font-weight:700;text-align:right}.finance-result>small{margin-top:14px;color:#d7e2d8;font-size:9px;line-height:1.5}.affordable-listings{margin-top:20px}.affordable-heading{display:flex;justify-content:space-between;gap:10px;margin-bottom:8px;font-size:11px}.affordable-heading span{color:var(--muted);font-size:9px}.affordable-listing{display:flex;align-items:center;gap:10px;padding:9px;border:1px solid var(--line);margin-top:7px}.affordable-listing img{width:58px;height:52px;object-fit:cover}.affordable-listing-info{display:grid;flex:1;gap:4px;min-width:0}.affordable-listing-info strong{font-size:10px}.affordable-listing-info small{color:var(--muted);font-size:9px}.affordable-listing>button{padding:8px 10px;border:1px solid var(--line);background:#fff;color:var(--green);font-size:9px;font-weight:700}
 .browse-filters{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:10px;margin-bottom:16px}.browse-filters label{display:grid;gap:6px;color:var(--muted);font-size:9px;font-weight:700}.browse-filters input,.browse-filters select{width:100%;min-width:0;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:10px}.browse-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.browse-card{overflow:hidden;border:1px solid var(--line)}.browse-image{position:relative;height:180px;background:#edf2ed}.browse-image img{display:block;width:100%;height:100%;object-fit:cover}.listing-badge{position:absolute;top:11px;left:11px;padding:7px 9px;background:#fff;color:var(--green);font-size:8px;font-weight:700;letter-spacing:1px}.favorite-button{position:absolute;top:10px;right:10px;display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:50%;background:#fff;color:var(--green);font-size:19px}.favorite-button.active{color:#b94d4d}.browse-info{padding:14px}.browse-price{color:var(--green);font-size:14px}.browse-price small{font-size:9px;font-weight:400}.browse-info h3{margin:8px 0 4px;font-size:13px}.browse-location{margin:0;color:var(--muted);font-size:10px}.browse-description{min-height:45px;margin:10px 0;color:#59635c;font-size:10px;line-height:1.5}.browse-meta{display:flex;flex-wrap:wrap;gap:8px;padding:10px 0;border-top:1px solid var(--line);color:var(--muted);font-size:9px;text-transform:capitalize}.browse-link{display:inline-block;margin-top:8px;padding:0;border:0;background:transparent;color:var(--green);font-size:9px;font-weight:700}

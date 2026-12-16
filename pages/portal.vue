@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { apiErrorMessage, useKayaHomesApi } from '../utils/kayaHomesApi'
 
 useHead({ title: 'Become an Agent | KayaHomes' })
@@ -9,6 +9,8 @@ type OnboardingStage = 'register' | 'verify' | 'documents' | 'complete'
 
 const api = useKayaHomesApi()
 const stage = ref<OnboardingStage>('register')
+const loggedInProfessional = ref(false)
+const professionalUserId = ref<number | null>(null)
 const form = reactive({
   full_name: '',
   email: '',
@@ -68,6 +70,8 @@ function selectDocument(key: DocumentKey, event: Event) {
   const extension = file.name.split('.').pop()?.toLowerCase() || ''
   const validType = ['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)
     || (!file.type && ['pdf', 'jpg', 'jpeg', 'png'].includes(extension))
+  const storageKey = progressKey(key)
+  if (storageKey) sessionStorage.removeItem(storageKey)
   revokePreview(key)
   delete fileErrors[key]
   uploadedDocuments[key] = false
@@ -95,6 +99,26 @@ function selectDocument(key: DocumentKey, event: Event) {
 
 function fileLabel(key: DocumentKey) {
   return key === 'government_id' ? 'Government ID' : 'PRC ID'
+}
+
+function progressKey(key: DocumentKey) {
+  return professionalUserId.value === null ? '' : `kayahomes_professional_upload_${professionalUserId.value}_${key}`
+}
+
+function restoreUploadProgress(userId: number) {
+  professionalUserId.value = userId
+  for (const key of documentKeys) {
+    uploadedDocuments[key] = sessionStorage.getItem(progressKey(key)) === 'uploaded'
+  }
+}
+
+function replaceUploadedDocument(key: DocumentKey) {
+  const storageKey = progressKey(key)
+  if (storageKey) sessionStorage.removeItem(storageKey)
+  uploadedDocuments[key] = false
+  documents[key] = null
+  revokePreview(key)
+  delete fileErrors[key]
 }
 
 function formatFileSize(size: number) {
@@ -144,6 +168,9 @@ async function verifyEmail() {
       emailVerified.value = true
     }
     await api.login(email, form.password)
+    const response = await api.getCurrentUser()
+    const user = 'user' in response ? response.user : response
+    restoreUploadProgress(user.id)
     stage.value = 'documents'
     statusMessage.value = 'Email verified. You are signed in; upload your two required documents.'
   } catch (error) {
@@ -182,6 +209,14 @@ async function uploadDocuments() {
         await api.uploadProfessionalDocument(key === 'prc_id' ? 'PRC_ID' : 'GOVERNMENT_ID', file)
         uploadedDocuments[key] = true
         delete fileErrors[key]
+        const storageKey = progressKey(key)
+        if (storageKey) {
+          try {
+            sessionStorage.setItem(storageKey, 'uploaded')
+          } catch {
+            errorMessage.value = 'Your upload succeeded, but this browser could not save its progress for later.'
+          }
+        }
       } catch (error) {
         fileErrors[key] = apiErrorMessage(error)
       }
@@ -198,6 +233,26 @@ async function uploadDocuments() {
   }
 }
 
+onMounted(async () => {
+  if (!api.hasAccessToken()) return
+  try {
+    const response = await api.getCurrentUser()
+    const user = 'user' in response ? response.user : response
+    if (user.role === 'PROFESSIONAL') {
+      loggedInProfessional.value = true
+      restoreUploadProgress(user.id)
+      stage.value = 'documents'
+      statusMessage.value = documentKeys.every(key => uploadedDocuments[key])
+        ? 'Both documents were already submitted from this browser. Replace a file only if you need to upload it again.'
+        : 'You are signed in. Continue by selecting any required documents that still need to be uploaded.'
+    } else {
+      errorMessage.value = 'This account is not a professional account. Use a separate professional account to upload agent documents.'
+    }
+  } catch (error) {
+    errorMessage.value = apiErrorMessage(error)
+  }
+})
+
 onUnmounted(() => {
   for (const key of documentKeys) revokePreview(key)
 })
@@ -207,7 +262,7 @@ onUnmounted(() => {
   <div class="application-page">
     <header class="application-header">
       <NuxtLink class="application-brand" to="/" aria-label="KayaHomes home"><span class="brand-mark">KH</span><span>KayaHomes<small>REAL ESTATE</small></span></NuxtLink>
-      <nav aria-label="Application navigation"><NuxtLink to="/">Marketplace</NuxtLink></nav>
+      <nav aria-label="Application navigation"><NuxtLink to="/">Marketplace</NuxtLink><NuxtLink v-if="loggedInProfessional" to="/agent">Agent workspace</NuxtLink></nav>
     </header>
 
     <main class="application-main">
@@ -271,9 +326,9 @@ onUnmounted(() => {
         </form>
 
         <form v-else-if="stage === 'documents'" class="application-form" novalidate @submit.prevent="uploadDocuments">
-          <p>Upload both documents. Files are submitted directly to KayaHomes API as multipart form data.</p>
+          <p>{{ loggedInProfessional ? 'Resume your document submission by selecting the required files again.' : 'Upload both documents. Files are submitted directly to KayaHomes API as multipart form data.' }}</p>
           <div class="application-fields">
-            <label v-for="key in documentKeys" :key="key" class="wide-field">{{ fileLabel(key) }}<input class="file-input" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" required :disabled="uploadedDocuments[key]" @change="selectDocument(key, $event)"><span v-if="documents[key]" class="file-meta">{{ documents[key]?.name }} · {{ formatFileSize(documents[key]?.size || 0) }}<a v-if="previewUrls[key]" :href="previewUrls[key]" target="_blank" rel="noopener">Preview</a></span><small v-if="uploadedDocuments[key]" class="submission-feedback">Uploaded</small><small v-if="fileErrors[key]" class="field-error">{{ fileErrors[key] }}</small></label>
+            <label v-for="key in documentKeys" :key="key" class="wide-field">{{ fileLabel(key) }}<input class="file-input" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" :required="!uploadedDocuments[key]" :disabled="uploadedDocuments[key]" @change="selectDocument(key, $event)"><span v-if="documents[key]" class="file-meta">{{ documents[key]?.name }} · {{ formatFileSize(documents[key]?.size || 0) }}<a v-if="previewUrls[key]" :href="previewUrls[key]" target="_blank" rel="noopener">Preview</a></span><small v-if="uploadedDocuments[key]" class="submission-feedback">Uploaded</small><button v-if="uploadedDocuments[key]" class="revision-button" type="button" @click="replaceUploadedDocument(key)">Replace uploaded file</button><small v-if="fileErrors[key]" class="field-error">{{ fileErrors[key] }}</small></label>
           </div>
           <p v-if="errorMessage" class="field-error" role="alert">{{ errorMessage }}</p>
           <p v-if="statusMessage" class="submission-feedback" role="status">{{ statusMessage }}</p>
@@ -281,6 +336,7 @@ onUnmounted(() => {
         </form>
 
         <div v-else class="application-form">
+          <p v-if="errorMessage" class="field-error" role="alert">{{ errorMessage }}</p>
           <p class="submission-feedback" role="status">{{ statusMessage }}</p>
           <NuxtLink class="application-submit" to="/">Return to KayaHomes <span>↗</span></NuxtLink>
         </div>

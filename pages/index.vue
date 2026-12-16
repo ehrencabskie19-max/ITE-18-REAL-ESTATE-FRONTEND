@@ -25,12 +25,13 @@ const accountStatus = ref('')
 const accountStatusKind = ref<'info' | 'error'>('info')
 const publicLoadError = ref('')
 const api = useKayaHomesApi()
+const route = useRoute()
 const accountCode = ref('')
 const accountTwoFactorPending = ref(false)
 const accountTwoFactorRole = ref<'CONSUMER' | 'PROFESSIONAL' | 'ADMIN' | null>(null)
 const accountVerificationPending = ref(false)
 const accountVerificationCode = ref('')
-const mortgage = reactive({ price: 4850000, downPaymentPercent: 20, annualRate: 7, termYears: 20 })
+const mortgage = reactive({ price: 0, downPaymentPercent: 20, annualRate: 7, termYears: 20 })
 const mortgageLoan = computed(() => Math.max(0, mortgage.price * (1 - mortgage.downPaymentPercent / 100)))
 const mortgagePayment = computed(() => {
   const months = mortgage.termYears * 12
@@ -65,14 +66,12 @@ const sizeLabel = (property: Property) => {
 const money = (n: number) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP', maximumFractionDigits: 0 }).format(n)
 const profileFor = (property: Property) => store.professionalProfiles.find(profile => profile.id === property.professional_id)
 const agentFor = (property: Property) => store.users.find(user => user.id === profileFor(property)?.user_id)
-const agentPhotoFor = (property: Property) => `/images/agent${profileFor(property)?.id || 1}.jpg`
 const imageFor = (property: Property) => store.propertyImages.filter(image => image.property_id === property.id).sort((a, b) => a.display_order - b.display_order)[0]?.image_url || ''
 const locationFor = (property: Property) => {
   const barangay = store.barangays.find(item => item.id === property.barangay_id)
   const city = store.citiesMunicipalities.find(item => item.id === barangay?.city_municipality_id)
   const province = store.provinces.find(item => item.id === city?.province_id)
-  const region = store.regions.find(item => item.id === province?.region_id)
-  const parts = [property.address_line, barangay?.name, city?.name, province?.name, region?.name].filter(Boolean)
+  const parts = [property.address_line, barangay?.name, city?.name, province?.name].filter(Boolean)
   return [...new Set(parts)].join(', ')
 }
 
@@ -151,7 +150,15 @@ async function continueToListing() {
   listingAccountPending.value = false
 
   if (role !== 'PROFESSIONAL') {
-    accountSessionStatus.value = 'You are signed in, but only professional accounts can publish listings. Use Become an Agent in the navigation to apply.'
+    let favoritesMessage = ''
+    if (role === 'CONSUMER') {
+      try {
+        await store.loadFavorites()
+      } catch (error) {
+        favoritesMessage = ` Saved properties could not be loaded: ${apiErrorMessage(error)}`
+      }
+    }
+    accountSessionStatus.value = `You are signed in, but only professional accounts can publish listings. Use Become an Agent in the navigation to apply.${favoritesMessage}`
     return
   }
 
@@ -206,6 +213,13 @@ async function restoreAccountSession() {
     const user = 'user' in response ? response.user : response
     currentUserRole.value = user.role
     accountSessionStatus.value = ''
+    if (user.role === 'CONSUMER') {
+      try {
+        await store.loadFavorites()
+      } catch (error) {
+        accountSessionStatus.value = `Your account is signed in, but saved properties could not be loaded. ${apiErrorMessage(error)}`
+      }
+    }
   } catch (error) {
     accountSessionStatus.value = `Your session is saved, but account details could not be loaded. ${apiErrorMessage(error)}`
   }
@@ -215,6 +229,8 @@ function logoutFromMarketplace() {
   api.logout()
   isAuthenticated.value = false
   currentUserRole.value = null
+  store.favorites = []
+  store.onlyFavorites = false
   accountSessionStatus.value = ''
 }
 
@@ -269,27 +285,31 @@ async function submitAccount() {
     }
     return
   }
-  if (accountMode.value === 'register' && accountForm.password !== accountForm.confirmPassword) {
-    accountStatusKind.value = 'error'
-    accountStatus.value = 'Passwords do not match.'
-    return
-  }
   if (accountMode.value === 'register') {
-    if (accountRole.value !== 'customer') {
+    if (accountRole.value === 'agent') {
       accountStatusKind.value = 'error'
-      accountStatus.value = 'Use the Agent application page to create a professional account.'
+      accountStatus.value = 'Continue to the agent application to provide your professional details and documents.'
+      return
+    }
+    if (accountForm.password !== accountForm.confirmPassword) {
+      accountStatusKind.value = 'error'
+      accountStatus.value = 'Passwords do not match.'
       return
     }
     try {
-      await api.registerConsumer({
+      const registration = {
         fullName: accountForm.name.trim(),
         email: accountForm.email.trim().toLowerCase(),
         password: accountForm.password
-      })
+      }
+      if (accountRole.value === 'admin') await api.registerAdmin(registration)
+      else await api.registerConsumer(registration)
       accountStatusKind.value = 'info'
       accountVerificationPending.value = true
       accountVerificationCode.value = ''
-      accountStatus.value = `A verification code was sent to ${accountForm.email.trim()}. Verify your email before logging in.`
+      accountStatus.value = accountRole.value === 'admin'
+        ? `A verification code was sent to ${accountForm.email.trim()}. Admin access requires backend approval after email verification.`
+        : `A verification code was sent to ${accountForm.email.trim()}. Verify your email before logging in.`
     } catch (error) {
       accountStatusKind.value = 'error'
       accountStatus.value = apiErrorMessage(error)
@@ -386,6 +406,19 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
     document.body.style.overflow = (s || i || a) ? 'hidden' : ''
   }
 })
+
+watch(() => route.query.auth, (authReason) => {
+  if (!import.meta.client || (authReason !== 'required' && authReason !== 'expired')) return
+  isAuthenticated.value = false
+  currentUserRole.value = null
+  store.favorites = []
+  store.onlyFavorites = false
+  showAccountDialog()
+  accountStatusKind.value = authReason === 'expired' ? 'error' : 'info'
+  accountStatus.value = authReason === 'expired'
+    ? 'Your session expired. Please log in again.'
+    : 'Please log in to access that page.'
+}, { immediate: true })
 </script>
 
 <template>
@@ -418,7 +451,7 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
           <h1>Find a place<br>where life <em>happens.</em></h1>
           <p>Thoughtfully selected homes, apartments, and lots to help you take the next step with confidence.</p>
           <div class="hero-actions"><a class="btn-primary" href="#properties" @click.prevent="showListView">Explore properties <span>↗</span></a><a class="text-link" href="#about">Discover our story</a></div>
-          <div class="hero-stats"><div><strong>{{ store.properties.length }}+</strong><span>Live listings</span></div><div><strong>{{ store.agentCount }}</strong><span>Property agents</span></div><div><strong>4.9/5</strong><span>Client experience*</span></div></div>
+          <div class="hero-stats"><div><strong>{{ store.availableProperties.length }}</strong><span>Live listings</span></div><div><strong>{{ store.agentCount }}</strong><span>Listed professionals</span></div></div>
         </div>
         <div class="hero-image">
           <img src="https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1400&q=90" alt="Modern house with landscaped garden">
@@ -452,7 +485,7 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
         <div v-else-if="store.filteredProperties.length" class="property-grid">
           <article v-for="p in store.filteredProperties" :key="p.id" class="property-card">
             <div class="card-image" @click="selected = p">
-              <img :src="imageFor(p)" :alt="p.title">
+              <img v-if="imageFor(p)" :src="imageFor(p)" :alt="p.title">
               <span class="type-badge">{{ p.listing_type === 'sale' ? 'FOR SALE' : 'FOR RENT' }}</span>
               <button class="favorite-btn" :class="{ active: store.isFavorite(p.id) }" :aria-label="store.isFavorite(p.id) ? 'Remove from favorites' : 'Add to favorites'" @click.stop="toggleBackendFavorite(p.id)">{{ store.isFavorite(p.id) ? '♥' : '♡' }}</button>
             </div>
@@ -463,7 +496,7 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
               <div class="property-location">⌖ {{ locationFor(p) }}</div>
               <div class="card-divider"></div>
               <div class="property-meta"><span v-if="p.bedrooms">▱ {{ p.bedrooms }} beds</span><span v-if="p.bathrooms">♧ {{ p.bathrooms }} baths</span><span>↔ {{ p.floor_area || p.lot_area }} m²</span></div>
-              <div class="card-bottom"><div class="agent-mini"><img :src="agentPhotoFor(p)" :alt="agentFor(p)?.name || 'Agent'"><span>{{ agentFor(p)?.name || 'Our agent' }}</span></div><button class="details-btn" @click="selected = p">Details ↗</button></div>
+              <div class="card-bottom"><div class="agent-mini"><span>{{ agentFor(p)?.name || 'Professional' }}</span></div><button class="details-btn" @click="selected = p">Details ↗</button></div>
             </div>
           </article>
         </div>
@@ -485,14 +518,14 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
       <section id="agents" class="section agents-section">
         <div class="section-heading"><div><div class="eyebrow"><span></span> THE PEOPLE BEHIND THE PROPERTY</div><h2>Find an <em>agent.</em></h2><p>Search professionals across the listing network.</p></div></div>
         <label class="agent-search" for="agent-search">Search by agent, agency, or license<input id="agent-search" v-model="agentQuery" type="search" placeholder="Name, agency, PRC license…"></label>
-        <div v-if="filteredProfessionals.length" class="agent-grid"><article v-for="profile in filteredProfessionals" :key="profile.id" class="agent-card"><img :src="`/images/agent${profile.id}.jpg`" :alt="profile.user?.name || 'Property professional'"><div><h3>{{ profile.user?.name }}</h3><p>{{ profile.agency_name }} · {{ profile.verification_status }}</p><small>LICENSE {{ profile.license_number }}</small><a v-if="profile.user?.email" class="agent-email" :href="`mailto:${profile.user.email}`">Email agent ↗</a></div></article></div>
+        <div v-if="filteredProfessionals.length" class="agent-grid"><article v-for="profile in filteredProfessionals" :key="profile.id" class="agent-card"><div><h3>{{ profile.user?.name }}</h3><p>{{ profile.agency_name }} · {{ profile.verification_status }}</p><small v-if="profile.license_number">LICENSE {{ profile.license_number }}</small><a v-if="profile.user?.email" class="agent-email" :href="`mailto:${profile.user.email}`">Email agent ↗</a></div></article></div>
         <p v-else class="agent-empty">No agents match that search.</p>
       </section>
 
       <section class="contact-banner"><div><div class="eyebrow light"><span></span> READY WHEN YOU ARE</div><h2>Your next chapter<br>starts with a <em>conversation.</em></h2></div><a href="#properties" class="btn-light" @click.prevent="showListView">Find your property ↗</a></section>
     </main>
 
-    <footer class="footer"><a class="brand footer-brand" href="#"><span class="brand-mark">KH</span><span class="brand-name">KayaHomes<small>REAL ESTATE</small></span></a><p>Find a place where life happens.</p><div>© 2026 KayaHomes Real Estate · Frontend demo</div></footer>
+    <footer class="footer"><a class="brand footer-brand" href="#"><span class="brand-mark">KH</span><span class="brand-name">KayaHomes<small>REAL ESTATE</small></span></a><p>Find a place where life happens.</p><div>© 2026 KayaHomes Real Estate</div></footer>
 
     <div v-if="accountDialogOpen" class="modal-backdrop" @click.self="closeAccountDialog">
       <section class="inquiry-modal account-modal" role="dialog" aria-modal="true" aria-labelledby="account-title">
@@ -518,8 +551,21 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
             <input id="account-code" v-model.trim="accountCode" required inputmode="numeric" autocomplete="one-time-code" maxlength="20" placeholder="Enter your code">
           </template>
           <template v-else-if="accountMode === 'register'">
-            <label for="account-name">Full name</label>
-            <input id="account-name" v-model="accountForm.name" required autocomplete="name" placeholder="Your full name">
+            <label for="register-account-role">Account type</label>
+            <select id="register-account-role" v-model="accountRole">
+              <option value="customer">Customer</option>
+              <option value="agent">Agent / Professional</option>
+              <option value="admin">Admin</option>
+            </select>
+            <template v-if="accountRole === 'customer' || accountRole === 'admin'">
+              <label for="account-name">Full name</label>
+              <input id="account-name" v-model="accountForm.name" required autocomplete="name" placeholder="Your full name">
+              <p v-if="accountRole === 'admin'" class="form-intro">The backend must approve the requested Admin role before it grants Admin access.</p>
+            </template>
+            <template v-else>
+              <p class="form-intro">Agent accounts have a separate application with professional details and ID uploads.</p>
+              <NuxtLink class="account-action-secondary" to="/portal" @click="closeAccountDialog">Continue to agent application</NuxtLink>
+            </template>
           </template>
           <template v-else-if="!accountVerificationPending && !accountTwoFactorPending">
             <label for="account-role">Continue as</label>
@@ -529,7 +575,7 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
               <option value="admin">Admin</option>
             </select>
           </template>
-          <template v-if="!accountVerificationPending && !accountTwoFactorPending">
+          <template v-if="!accountVerificationPending && !accountTwoFactorPending && (accountMode === 'login' || accountRole === 'customer' || accountRole === 'admin')">
             <label for="account-email">Email address</label>
             <input id="account-email" v-model="accountForm.email" required type="email" autocomplete="email" placeholder="you@example.com">
             <label for="account-password">Password</label>
@@ -546,19 +592,19 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
             </template>
           </template>
           <p v-if="accountStatus" class="account-status" :class="{ error: accountStatusKind === 'error' }" role="status">{{ accountStatus }}</p>
-          <button class="btn-primary full-btn" type="submit">{{ accountVerificationPending ? 'Verify email' : accountTwoFactorPending ? 'Verify code and log in' : accountMode === 'login' ? 'Log in' : 'Create account' }} <span>↗</span></button>
+          <button v-if="accountVerificationPending || accountTwoFactorPending || accountMode === 'login' || accountRole === 'customer' || accountRole === 'admin'" class="btn-primary full-btn" type="submit">{{ accountVerificationPending ? 'Verify email' : accountTwoFactorPending ? 'Verify code and log in' : accountMode === 'login' ? 'Log in' : accountRole === 'admin' ? 'Request Admin account' : 'Create account' }} <span>↗</span></button>
           <button v-if="!accountVerificationPending && !accountTwoFactorPending && !listingAccountPending && accountMode === 'login' && accountRole === 'customer'" class="account-action-secondary" type="button" @click="startAccountVerification">Enter email verification code</button>
           <button v-if="accountVerificationPending" class="account-action-secondary" type="button" @click="resendAccountVerificationCode">Resend code</button>
         </form>
-        <small class="account-note">{{ listingAccountPending ? 'Publishing a listing requires a professional account.' : accountVerificationPending ? 'Check your inbox, including spam, for the verification code.' : accountTwoFactorPending ? 'Use the authenticator code or backup code configured for this admin account.' : 'Customer accounts are verified through KayaHomes API before login.' }} <NuxtLink to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
+        <small class="account-note">{{ listingAccountPending ? 'Publishing a listing requires a professional account.' : accountVerificationPending ? 'Check your inbox, including spam, for the verification code.' : accountTwoFactorPending ? 'Use the authenticator code or backup code configured for this admin account.' : accountMode === 'register' && accountRole === 'admin' ? 'Admin access is granted only if the backend approves the registration request.' : 'Customer accounts are verified through KayaHomes API before login.' }} <NuxtLink v-if="accountMode !== 'register' || accountRole === 'customer'" to="/portal" @click="closeAccountDialog">Apply to join as an agent</NuxtLink></small>
       </section>
     </div>
 
     <div v-if="selected" class="modal-backdrop" @click.self="selected = null" @keydown.esc="selected = null">
       <section class="property-modal" role="dialog" aria-modal="true" :aria-label="selected.title">
         <button class="modal-close" aria-label="Close property details" @click="selected = null">×</button>
-        <img class="modal-image" :src="imageFor(selected)" :alt="selected.title">
-        <div class="modal-content"><span class="type-badge inline-badge">{{ selected.listing_type === 'sale' ? 'FOR SALE' : 'FOR RENT' }}</span><div class="property-price modal-price">{{ money(selected.price) }}<small v-if="selected.listing_type === 'rent'"> / month</small></div><h2>{{ selected.title }}</h2><p class="property-location">⌖ {{ locationFor(selected) }}</p><div class="property-meta modal-meta"><span v-if="selected.bedrooms">{{ selected.bedrooms }} bedrooms</span><span v-if="selected.bathrooms">{{ selected.bathrooms }} bathrooms</span><span v-if="selected.floor_area">{{ selected.floor_area }} m² floor area</span><span v-if="selected.lot_area">{{ selected.lot_area }} m² lot area</span></div><p class="modal-description">{{ selected.description }}</p><h3>Location and coordinates</h3><div class="feature-list"><span>{{ locationFor(selected) }}</span><span v-if="selected.latitude !== null && selected.longitude !== null">{{ selected.latitude }}, {{ selected.longitude }}</span></div><div class="modal-agent"><img :src="agentPhotoFor(selected)" :alt="agentFor(selected)?.name || 'Agent'"><div><strong>{{ agentFor(selected)?.name }}</strong><small>License {{ profileFor(selected)?.license_number }} · {{ profileFor(selected)?.agency_name }}</small></div></div><button class="btn-primary full-btn" @click="openInquiry(selected); selected = null">Send an inquiry ↗</button></div>
+        <img v-if="imageFor(selected)" class="modal-image" :src="imageFor(selected)" :alt="selected.title">
+        <div class="modal-content"><span class="type-badge inline-badge">{{ selected.listing_type === 'sale' ? 'FOR SALE' : 'FOR RENT' }}</span><div class="property-price modal-price">{{ money(selected.price) }}<small v-if="selected.listing_type === 'rent'"> / month</small></div><h2>{{ selected.title }}</h2><p class="property-location">⌖ {{ locationFor(selected) }}</p><div class="property-meta modal-meta"><span v-if="selected.bedrooms">{{ selected.bedrooms }} bedrooms</span><span v-if="selected.bathrooms">{{ selected.bathrooms }} bathrooms</span><span v-if="selected.floor_area">{{ selected.floor_area }} m² floor area</span><span v-if="selected.lot_area">{{ selected.lot_area }} m² lot area</span></div><p class="modal-description">{{ selected.description }}</p><h3>Location and coordinates</h3><div class="feature-list"><span>{{ locationFor(selected) }}</span><span v-if="selected.latitude !== null && selected.longitude !== null">{{ selected.latitude }}, {{ selected.longitude }}</span></div><div class="modal-agent"><div><strong>{{ agentFor(selected)?.name || 'Professional' }}</strong><small>{{ profileFor(selected)?.agency_name || 'Independent professional' }}</small></div></div><button class="btn-primary full-btn" @click="openInquiry(selected); selected = null">Send an inquiry ↗</button></div>
       </section>
     </div>
 
