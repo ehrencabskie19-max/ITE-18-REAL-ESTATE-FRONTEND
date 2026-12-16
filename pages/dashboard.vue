@@ -80,6 +80,11 @@ function updateAppointment(appointment: ViewingAppointment, status: ViewingAppoi
   store.updateViewingAppointment(appointment.id, status, appointment.agent_note)
 }
 
+function logout() {
+  api.logout()
+  return navigateTo('/')
+}
+
 async function approveProperty(propertyId: number) {
   try {
     await api.approveAdminProperty(propertyId)
@@ -156,7 +161,7 @@ onMounted(async () => {
       </NuxtLink>
       <nav class="dashboard-nav">
         <NuxtLink class="back-link" to="/">Marketplace</NuxtLink>
-        <NuxtLink class="logout-link" to="/">Log out</NuxtLink>
+        <button class="logout-link" type="button" @click="logout">Log out</button>
       </nav>
     </header>
     <p v-if="liveStatus" class="empty-state" role="status">{{ liveStatus }}</p>
@@ -309,7 +314,7 @@ onMounted(async () => {
 .dashboard-header{min-height:76px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 6%;border-bottom:1px solid var(--line);background:#fff}
 .brand{display:flex;align-items:center;gap:11px;color:var(--ink);font-size:15px;font-weight:700}.brand small{display:block;margin-top:3px;color:var(--muted);font-size:10px;letter-spacing:2px}.brand-mark{display:grid;place-items:center;width:42px;height:42px;border:1px solid var(--green);color:var(--green)}
 .back-link{color:var(--green);font-size:14px;font-weight:700}
-.dashboard-nav{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}.dashboard-nav a{padding:10px 12px;border-radius:4px}.dashboard-nav a:hover,.dashboard-nav a:focus-visible{background:#edf2ed;outline-color:var(--green)}.dashboard-nav .logout-link{border:1px solid var(--line);background:#fff;color:var(--green);font-size:14px;font-weight:700}
+.dashboard-nav{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}.dashboard-nav a,.dashboard-nav button{padding:10px 12px;border-radius:4px}.dashboard-nav a:hover,.dashboard-nav a:focus-visible,.dashboard-nav button:hover,.dashboard-nav button:focus-visible{background:#edf2ed;outline-color:var(--green)}.dashboard-nav .logout-link{border:1px solid var(--line);background:#fff;color:var(--green);font-size:14px;font-weight:700;cursor:pointer}
 .dashboard-main{width:min(980px,90%);margin:0 auto;padding:46px 0 70px}
 .dashboard-heading{display:flex;justify-content:space-between;align-items:end;margin-bottom:24px}.dashboard-heading h1{margin:6px 0 0;font-size:36px}.eyebrow{color:var(--green);font-size:9px;font-weight:700;letter-spacing:1.4px}.summary{color:var(--muted);font-size:11px}
 .dashboard-panel{margin-bottom:24px;padding:25px;border:1px solid var(--line);background:#fff}.panel-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}.panel-heading h2{margin:0;font-size:19px}.panel-heading select{padding:8px;border:1px solid var(--line);background:#fff;color:var(--ink)}

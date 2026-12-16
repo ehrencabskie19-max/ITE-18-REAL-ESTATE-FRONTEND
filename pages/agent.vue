@@ -57,6 +57,11 @@ async function setAppointmentStatus(appointment: ViewingAppointment, event: Even
   await saveAppointment(appointment)
 }
 
+function logout() {
+  api.logout()
+  return navigateTo('/')
+}
+
 onMounted(async () => {
   try {
     await store.loadPublicData()
@@ -142,7 +147,7 @@ onMounted(async () => {
         <span class="brand-mark">KH</span>
         <span>KayaHomes<small>AGENT WORKSPACE</small></span>
       </NuxtLink>
-      <nav><NuxtLink to="/">Marketplace</NuxtLink><a href="#appointments">Viewing appointments</a><NuxtLink class="logout-link" to="/">Log out</NuxtLink></nav>
+      <nav><NuxtLink to="/">Marketplace</NuxtLink><a href="#appointments">Viewing appointments</a><button class="logout-link" type="button" @click="logout">Log out</button></nav>
     </header>
     <p v-if="liveStatus" class="empty-state" role="status">{{ liveStatus }}</p>
 
@@ -236,7 +241,7 @@ onMounted(async () => {
 .agent-page{min-height:100vh;background:#f7f6f1;color:var(--ink);font-family:var(--font-simple)}
 .agent-header{min-height:76px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 6%;border-bottom:1px solid var(--line);background:#fff}
 .brand{display:flex;align-items:center;gap:11px;color:var(--ink);font-size:15px;font-weight:700}.brand small{display:block;margin-top:3px;color:var(--muted);font-size:10px;font-weight:500;letter-spacing:2px}.brand-mark{display:grid;place-items:center;width:42px;height:42px;border:1px solid var(--green);color:var(--green)}
-.agent-header nav{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}.agent-header nav a{padding:10px 12px;border-radius:4px;color:var(--green);font-size:14px;font-weight:700}.agent-header nav a:hover,.agent-header nav a:focus-visible{background:#edf2ed;outline-color:var(--green)}.agent-header nav .logout-link{border:1px solid var(--line);background:#fff}.activity-card>a,.activity-heading>a{color:var(--green);font-size:10px;font-weight:700}
+.agent-header nav{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}.agent-header nav a,.agent-header nav button{padding:10px 12px;border-radius:4px;color:var(--green);font-size:14px;font-weight:700}.agent-header nav a:hover,.agent-header nav a:focus-visible,.agent-header nav button:hover,.agent-header nav button:focus-visible{background:#edf2ed;outline-color:var(--green)}.agent-header nav button{cursor:pointer}.agent-header nav .logout-link{border:1px solid var(--line);background:#fff}.activity-card>a,.activity-heading>a{color:var(--green);font-size:10px;font-weight:700}
 .agent-main{width:min(980px,90%);margin:0 auto;padding:42px 0 64px}
 .welcome{display:flex;align-items:end;justify-content:space-between;gap:20px;margin-bottom:22px}.eyebrow{color:var(--green);font-size:9px;font-weight:700;letter-spacing:1.4px}.welcome h1{margin:6px 0;font-size:36px}.welcome p{margin:0;color:#59635c;font-size:12px}.profile-select{display:grid;gap:6px;color:var(--muted);font-size:10px;font-weight:700}.profile-select select,.appointment-controls select,.appointment-controls input{min-width:190px;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:11px}
 .summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:22px}.summary-grid article{display:grid;gap:8px;padding:16px;border:1px solid var(--line);background:#fff}.summary-grid span{color:var(--muted);font-size:10px}.summary-grid strong{font-size:22px}

@@ -61,6 +61,16 @@ export type AdminProfessional = {
   documents: AdminProfessionalDocument[]
 }
 
+export type AuthenticatedUser = {
+  id: number
+  role: 'CONSUMER' | 'PROFESSIONAL' | 'ADMIN'
+  fullName: string
+  email: string
+  phone: string | null
+}
+
+export type AuthenticatedUserResponse = AuthenticatedUser | { user: AuthenticatedUser }
+
 function queryString(query: Record<string, string | number>) {
   const params = new URLSearchParams()
   Object.entries(query).forEach(([key, value]) => params.set(key, String(value)))
@@ -134,13 +144,7 @@ export function useKayaHomesApi() {
         accessToken?: unknown
         twoFactorToken?: unknown
         requiresTwoFactor?: boolean
-        user?: {
-          id: number
-          role: 'CONSUMER' | 'PROFESSIONAL' | 'ADMIN'
-          fullName: string
-          email: string
-          phone: string | null
-        }
+        user?: AuthenticatedUser
       }>('/auth/login', {
         method: 'POST',
         body: { email, password }
@@ -192,8 +196,11 @@ export function useKayaHomesApi() {
         sessionStorage.removeItem(`${accessTokenKey}_2fa`)
       }
     },
+    hasAccessToken() {
+      return import.meta.client && Boolean(sessionStorage.getItem(accessTokenKey))
+    },
     getCurrentUser() {
-      return request<unknown>('/auth/me', {
+      return request<AuthenticatedUserResponse>('/auth/me', {
         method: 'GET',
         authenticated: true
       })

@@ -124,6 +124,11 @@ async function toggleBackendFavorite(propertyId: number) {
   }
 }
 
+function logout() {
+  api.logout()
+  return navigateTo('/')
+}
+
 async function submitViewingRequest() {
   appointmentError.value = ''
   appointmentSuccess.value = ''
@@ -185,7 +190,7 @@ onMounted(async () => {
       <nav>
         <NuxtLink to="/">Marketplace</NuxtLink>
         <a href="#listings">Browse homes</a>
-        <NuxtLink class="logout-link" to="/">Log out</NuxtLink>
+        <button class="logout-link" type="button" @click="logout">Log out</button>
       </nav>
     </header>
     <p v-if="liveStatus" class="empty-state" role="status">{{ liveStatus }}</p>
@@ -384,7 +389,7 @@ onMounted(async () => {
 .customer-page{min-height:100vh;background:#f7f6f1;color:var(--ink);font-family:var(--font-simple)}
 .customer-header{min-height:76px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 6%;border-bottom:1px solid var(--line);background:#fff}
 .brand{display:flex;align-items:center;gap:11px;color:var(--ink);font-size:15px;font-weight:700}.brand small{display:block;margin-top:3px;color:var(--muted);font-size:10px;font-weight:500;letter-spacing:2px}.brand-mark{display:grid;place-items:center;width:42px;height:42px;border:1px solid var(--green);color:var(--green)}
-.customer-header nav{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}.customer-header nav a{padding:10px 12px;border-radius:4px;color:var(--green);font-size:14px;font-weight:700}.customer-header nav a:hover,.customer-header nav a:focus-visible{background:#edf2ed;outline-color:var(--green)}
+.customer-header nav{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}.customer-header nav a,.customer-header nav button{padding:10px 12px;border-radius:4px;color:var(--green);font-size:14px;font-weight:700}.customer-header nav a:hover,.customer-header nav a:focus-visible,.customer-header nav button:hover,.customer-header nav button:focus-visible{background:#edf2ed;outline-color:var(--green)}.customer-header nav button{cursor:pointer}
 .customer-header nav .logout-link{border:1px solid var(--line);background:#fff}
 .customer-main{width:min(980px,90%);margin:0 auto;padding:44px 0 64px}
 .welcome{margin-bottom:26px;padding:30px;background:#edf2ed;border:1px solid #d5dfd6}.eyebrow{color:var(--green);font-size:9px;font-weight:700;letter-spacing:1.4px}.welcome h1{margin:8px 0;font-size:clamp(30px,5vw,42px)}.welcome h1 em{color:var(--green);font-weight:500}.welcome p{max-width:560px;color:#4e5752;font-size:12px;line-height:1.7}.primary-link{display:inline-block;margin-top:8px;padding:11px 14px;background:var(--green);color:#fff;font-size:10px;font-weight:700}

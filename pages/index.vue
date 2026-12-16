@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRealEstateStore, type Property } from '../stores/realEstate'
-import { apiErrorMessage, useKayaHomesApi } from '../utils/kayaHomesApi'
+import { apiErrorMessage, useKayaHomesApi, type AuthenticatedUser } from '../utils/kayaHomesApi'
 
 const store = useRealEstateStore()
 const selected = ref<Property | null>(null)
@@ -16,6 +16,9 @@ const sellSubmitted = ref(false)
 const sellForm = reactive({ name: '', email: '', phone: '', city: '', propertyType: 'house', details: '' })
 const accountDialogOpen = ref(false)
 const listingAccountPending = ref(false)
+const isAuthenticated = ref(false)
+const currentUserRole = ref<AuthenticatedUser['role'] | null>(null)
+const accountSessionStatus = ref('')
 const accountMode = ref<'login' | 'register'>('login')
 const accountRole = ref<'customer' | 'agent' | 'admin'>('customer')
 const accountForm = reactive({ name: '', email: '', password: '', confirmPassword: '' })
@@ -41,6 +44,16 @@ const mortgagePayment = computed(() => {
     : mortgageLoan.value / months
 })
 const mortgageInterest = computed(() => Math.max(0, mortgagePayment.value * mortgage.termYears * 12 - mortgageLoan.value))
+const accountDestination = computed(() => currentUserRole.value === 'ADMIN'
+  ? '/dashboard'
+  : currentUserRole.value === 'PROFESSIONAL'
+    ? '/agent'
+    : '/customer')
+const accountDestinationLabel = computed(() => currentUserRole.value === 'ADMIN'
+  ? 'Admin dashboard'
+  : currentUserRole.value === 'PROFESSIONAL'
+    ? 'Agent workspace'
+    : 'My account')
 const agencyOptions = computed(() => [...new Set(store.professionalProfiles.map(profile => profile.agency_name))].sort())
 const filteredProfessionals = computed(() => {
   const query = agentQuery.value.trim().toLowerCase()
@@ -175,6 +188,27 @@ function closeAccountDialog() {
   accountCode.value = ''
   accountVerificationPending.value = false
   accountVerificationCode.value = ''
+}
+
+async function restoreAccountSession() {
+  isAuthenticated.value = api.hasAccessToken()
+  if (!isAuthenticated.value) return
+
+  try {
+    const response = await api.getCurrentUser()
+    const user = 'user' in response ? response.user : response
+    currentUserRole.value = user.role
+    accountSessionStatus.value = ''
+  } catch (error) {
+    accountSessionStatus.value = `Your session is saved, but account details could not be loaded. ${apiErrorMessage(error)}`
+  }
+}
+
+function logoutFromMarketplace() {
+  api.logout()
+  isAuthenticated.value = false
+  currentUserRole.value = null
+  accountSessionStatus.value = ''
 }
 
 async function submitAccount() {
@@ -327,6 +361,7 @@ function handleKeydown(e: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  void restoreAccountSession()
   void store.loadPublicData().catch((error) => {
     publicLoadError.value = error instanceof Error ? error.message : 'The live listings could not be loaded.'
   })
@@ -354,10 +389,13 @@ watch([selected, inquiryProperty, accountDialogOpen], ([s, i, a]) => {
         <a href="#properties" @click.prevent="showListView">Properties</a><a href="#properties" @click.prevent="showMapView">Map</a><a href="#mortgage">Mortgage</a><a href="#agents">Agents</a><a href="/portal">Become an Agent</a>
       </nav>
       <div class="topbar-actions">
-        <button class="account-trigger" @click="showAccountDialog()">Log in</button>
+        <NuxtLink v-if="isAuthenticated" class="account-trigger" :to="accountDestination">{{ accountDestinationLabel }}</NuxtLink>
+        <button v-if="isAuthenticated" class="account-trigger" type="button" @click="logoutFromMarketplace">Log out</button>
+        <button v-else class="account-trigger" type="button" @click="showAccountDialog()">Log in</button>
         <button class="nav-cta" @click="showSellDialog">List a property <span>↗</span></button>
       </div>
     </header>
+    <p v-if="accountSessionStatus" class="demo-disclaimer" role="status">{{ accountSessionStatus }}</p>
     <div v-if="publicLoadError" class="demo-disclaimer" role="alert">
       <strong>Live data unavailable</strong>
       <span>{{ publicLoadError }}</span>
