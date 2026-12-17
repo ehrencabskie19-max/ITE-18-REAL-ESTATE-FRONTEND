@@ -222,7 +222,7 @@ function ensureSelectedAccountRole(role: AuthenticatedUser['role']) {
   api.logout()
   isAuthenticated.value = false
   currentUserRole.value = null
-  throw new Error(`These credentials belong to a ${accountRoleNames[role]} account. Choose “${accountRoleNames[role]}” under Continue as and log in again.`)
+  throw new Error(`Invalid Login.`)
 }
 
 async function getVerifiedLoginRole(): Promise<AuthenticatedUser['role']> {
