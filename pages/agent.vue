@@ -473,6 +473,13 @@ async function setAppointmentStatus(appointment: ViewingAppointment, event: Even
   } else if (status === 'reschedule_requested' && backendStatus !== 'DECLINED') {
     action = 'decline'
   } else if (status === 'cancelled' && backendStatus !== 'CANCELLED') {
+    const confirmed = window.confirm(
+      'Cancel this viewing request? This may count toward the customer’s cancellation limit. This action cannot be undone.'
+    )
+    if (!confirmed) {
+      select.value = appointment.status
+      return
+    }
     action = 'cancel'
   } else {
     select.value = appointment.status
@@ -482,7 +489,10 @@ async function setAppointmentStatus(appointment: ViewingAppointment, event: Even
   viewingActionBusy[appointment.id] = true
   liveStatus.value = ''
   try {
-    await api.updateViewing(appointment.id, action)
+    const reason = action === 'decline'
+      ? 'The agent requested a new viewing date. Please contact the agent to agree on a replacement date and time.'
+      : ''
+    await api.updateViewing(appointment.id, action, reason)
     appointment.status = status
     appointment.backend_status = action === 'confirm' ? 'CONFIRMED' : action === 'cancel' ? 'CANCELLED' : 'DECLINED'
     appointment.updated_at = new Date().toISOString()

@@ -252,6 +252,7 @@ function formatDateTime(value?: string | null) {
 }
 
 function formatStatus(status?: string | null) {
+  if (status?.trim().toUpperCase() === 'DECLINED') return 'reschedule requested'
   return (status || '').toLowerCase().replace(/_/g, ' ')
 }
 
@@ -404,6 +405,7 @@ function activityLocation(property?: { id?: number; addressLine?: string | null;
           </div>
           <small>{{ activityLocation(viewing.property) }} · {{ formatDateTime(viewing.scheduledAt) }}</small>
           <p v-if="viewing.consumerNote">{{ viewing.consumerNote }}</p>
+          <p v-if="viewing.status.trim().toUpperCase() === 'DECLINED' && !viewing.cancellationReason" class="activity-note">The agent requested a new viewing date. Please contact the agent to agree on a replacement date and time.</p>
           <p v-if="viewing.cancellationReason" class="activity-note">Update: {{ viewing.cancellationReason }}</p>
         </article>
       </section>
