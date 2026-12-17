@@ -20,6 +20,9 @@ const store = useRealEstateStore()
 const api = useKayaHomesApi()
 const liveStatus = ref('')
 const viewingActionBusy = reactive<Record<number, boolean>>({})
+const cancellationAppointment = ref<ViewingAppointment | null>(null)
+const cancellationReason = ref('')
+const cancellationError = ref('')
 const agentName = ref('Agent')
 const assignedProperties = computed(() => store.properties)
 const assignedInquiries = computed(() => store.inquiries
@@ -467,20 +470,23 @@ async function setAppointmentStatus(appointment: ViewingAppointment, event: Even
     return
   }
 
-  let action: 'confirm' | 'decline' | 'cancel'
+  let action: 'confirm' | 'decline' | 'cancel' | 'complete' | 'no-show'
+  let reason = ''
   if (status === 'confirmed' && backendStatus !== 'CONFIRMED') {
     action = 'confirm'
   } else if (status === 'reschedule_requested' && backendStatus !== 'DECLINED') {
     action = 'decline'
   } else if (status === 'cancelled' && backendStatus !== 'CANCELLED') {
-    const confirmed = window.confirm(
-      'Cancel this viewing request? This may count toward the customer’s cancellation limit. This action cannot be undone.'
-    )
-    if (!confirmed) {
-      select.value = appointment.status
-      return
-    }
-    action = 'cancel'
+    select.value = appointment.status
+    cancellationAppointment.value = appointment
+    cancellationReason.value = ''
+    cancellationError.value = ''
+    liveStatus.value = ''
+    return
+  } else if (status === 'completed' && backendStatus !== 'COMPLETED') {
+    action = 'complete'
+  } else if (status === 'no_show' && backendStatus !== 'NO_SHOW') {
+    action = 'no-show'
   } else {
     select.value = appointment.status
     return
@@ -489,12 +495,19 @@ async function setAppointmentStatus(appointment: ViewingAppointment, event: Even
   viewingActionBusy[appointment.id] = true
   liveStatus.value = ''
   try {
-    const reason = action === 'decline'
-      ? 'The agent requested a new viewing date. Please contact the agent to agree on a replacement date and time.'
-      : ''
+    if (action === 'decline') {
+      reason = 'The agent requested a new viewing date. Please contact the agent to agree on a replacement date and time.'
+    }
     await api.updateViewing(appointment.id, action, reason)
     appointment.status = status
-    appointment.backend_status = action === 'confirm' ? 'CONFIRMED' : action === 'cancel' ? 'CANCELLED' : 'DECLINED'
+    const backendStatusByAction = {
+      confirm: 'CONFIRMED',
+      decline: 'DECLINED',
+      cancel: 'CANCELLED',
+      complete: 'COMPLETED',
+      'no-show': 'NO_SHOW'
+    } as const
+    appointment.backend_status = backendStatusByAction[action]
     appointment.updated_at = new Date().toISOString()
   } catch (error) {
     liveStatus.value = `Could not update the viewing status: ${apiErrorMessage(error)}`
@@ -502,6 +515,44 @@ async function setAppointmentStatus(appointment: ViewingAppointment, event: Even
   } finally {
     viewingActionBusy[appointment.id] = false
   }
+}
+
+async function confirmAppointmentCancellation() {
+  const appointment = cancellationAppointment.value
+  const reason = cancellationReason.value.trim()
+  if (!appointment) return
+  if (!reason) {
+    cancellationError.value = 'Enter a reason so the customer knows why the appointment was cancelled.'
+    return
+  }
+  if (reason.length > 500) {
+    cancellationError.value = 'Keep the cancellation reason under 500 characters.'
+    return
+  }
+
+  viewingActionBusy[appointment.id] = true
+  cancellationError.value = ''
+  try {
+    await api.updateViewing(appointment.id, 'cancel', reason)
+    appointment.status = 'cancelled'
+    appointment.backend_status = 'CANCELLED'
+    appointment.updated_at = new Date().toISOString()
+    cancellationAppointment.value = null
+    cancellationReason.value = ''
+    cancellationError.value = ''
+  } catch (error) {
+    cancellationError.value = `Could not cancel the viewing: ${apiErrorMessage(error)}`
+  } finally {
+    viewingActionBusy[appointment.id] = false
+  }
+}
+
+function closeCancellationDialog() {
+  if (cancellationAppointment.value && viewingActionBusy[cancellationAppointment.value.id]) return
+  cancellationAppointment.value = null
+  cancellationReason.value = ''
+  cancellationError.value = ''
+  liveStatus.value = ''
 }
 
 function isViewingActionLocked(appointment: ViewingAppointment) {
@@ -703,9 +754,10 @@ onUnmounted(clearPhotoPreviews)
       </section>
 
       <section id="appointments" class="agent-panel">
-        <div class="panel-heading"><div><span class="eyebrow">SCHEDULE</span><h2>Viewing requests</h2></div></div>
+        <div class="panel-heading"><div><span class="eyebrow">SCHEDULE</span><h2>Viewing requests</h2><p class="appointments-intro">Pending requests appear first. Add a reason when cancelling so customers know what happened.</p></div><span class="appointments-count">{{ assignedAppointments.length }} total</span></div>
         <p v-if="!assignedAppointments.length" class="empty-state">No viewing requests for this agent’s listings yet.</p>
-        <article v-for="{ appointment, property } in assignedAppointments" :key="appointment.id" class="activity-card">
+        <div v-else class="appointments-grid">
+        <article v-for="{ appointment, property } in assignedAppointments" :key="appointment.id" class="appointment-card">
           <div class="activity-heading">
             <div><strong>{{ appointment.name }}</strong><small>{{ property?.title || 'Property listing' }} · {{ appointment.preferred_date }} at {{ appointment.preferred_time }}</small></div>
             <a v-if="appointment.email" :href="emailHref(appointment.email)">{{ appointment.email }}</a>
@@ -718,14 +770,30 @@ onUnmounted(clearPhotoPreviews)
                 <option value="confirmed">Confirmed</option>
                 <option value="reschedule_requested">Reschedule requested</option>
                 <option value="cancelled">Cancelled</option>
-                <option value="completed" disabled>Completed</option>
-                <option value="no_show" disabled>No show</option>
+                <option value="completed" :disabled="appointment.status !== 'confirmed'">Completed</option>
+                <option value="no_show" :disabled="appointment.status !== 'confirmed'">No show</option>
               </select>
             </label>
           </div>
         </article>
+        </div>
       </section>
     </main>
+    <div v-if="cancellationAppointment" class="cancel-dialog-backdrop" @click.self="closeCancellationDialog" @keydown.esc="closeCancellationDialog">
+      <section class="cancel-dialog" role="dialog" aria-modal="true" aria-labelledby="cancel-dialog-title">
+        <span class="eyebrow">CANCEL VIEWING</span>
+        <h2 id="cancel-dialog-title">Tell the customer why</h2>
+        <p>The customer will see this reason with their viewing request. Cancelling cannot be undone.</p>
+        <label for="cancellation-reason">Cancellation reason</label>
+        <textarea id="cancellation-reason" v-model="cancellationReason" rows="4" maxlength="500" required placeholder="For example: The property is unavailable at the requested time." @input="cancellationError = ''"></textarea>
+        <p v-if="cancellationError" class="cancel-dialog-error" role="alert">{{ cancellationError }}</p>
+        <small>{{ cancellationReason.trim().length }}/500 characters</small>
+        <div class="cancel-dialog-actions">
+          <button type="button" class="cancel-dialog-back" :disabled="viewingActionBusy[cancellationAppointment.id]" @click="closeCancellationDialog">Keep appointment</button>
+          <button type="button" class="cancel-dialog-confirm" :disabled="viewingActionBusy[cancellationAppointment.id] || !cancellationReason.trim()" @click="confirmAppointmentCancellation">{{ viewingActionBusy[cancellationAppointment.id] ? 'Cancelling…' : 'Confirm cancellation' }}</button>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -737,8 +805,10 @@ onUnmounted(clearPhotoPreviews)
 .agent-main{width:min(980px,90%);margin:0 auto;padding:42px 0 64px}
 .welcome{display:flex;align-items:end;justify-content:space-between;gap:20px;margin-bottom:22px}.eyebrow{color:var(--green);font-size:9px;font-weight:700;letter-spacing:1.4px}.welcome h1{margin:6px 0;font-size:36px}.welcome p{margin:0;color:#59635c;font-size:12px}.appointment-controls select,.appointment-controls input{min-width:190px;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:11px}
 .summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:22px}.summary-grid article{display:grid;gap:8px;padding:16px;border:1px solid var(--line);background:#fff}.summary-grid span{color:var(--muted);font-size:10px}.summary-grid strong{font-size:22px}
-.agent-panel{margin-bottom:18px;padding:22px;border:1px solid var(--line);background:#fff}.panel-heading{margin-bottom:14px}.panel-heading h2{margin:5px 0 0;font-size:18px}.empty-state{margin:0;color:var(--muted);font-size:11px}.listing-row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:13px 0;border-top:1px solid var(--line)}.listing-row>div,.activity-heading>div{display:grid;gap:5px}.listing-row strong,.activity-heading strong{font-size:12px}.listing-row small,.activity-heading small{color:var(--muted);font-size:10px}.listing-image{width:78px;height:68px;flex:none;object-fit:cover}.listing-details{flex:1;min-width:0}.listing-title-line{display:flex;align-items:center;gap:9px}.listing-status{padding:4px 7px;background:#edf5ef;color:#246c36;font-size:8px;font-weight:700;text-transform:capitalize}.listing-status.status-sold,.listing-status.status-rented,.listing-status.status-pending_review{background:#f4f1e9;color:#6d5b37}.listing-status.status-draft{background:#eef2f6;color:#334e68}.listing-status.status-rejected{background:#fff0f0;color:#a72b2b}.listing-features{display:flex;flex-wrap:wrap;gap:9px;color:var(--muted);font-size:9px}.draft-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px}.draft-upload-label{position:relative;display:inline-flex;align-items:center;padding:6px 10px;border:1px solid var(--line);background:#fff;color:var(--green);font-size:10px;font-weight:700;cursor:pointer}.draft-upload-label.disabled{opacity:.6;cursor:wait}.draft-upload-label input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.draft-submit-btn{border:0;padding:7px 11px;background:var(--green);color:#fff;font-size:10px;font-weight:700;cursor:pointer}.draft-submit-btn:disabled{opacity:.6;cursor:wait}.listing-price{font-size:11px;font-weight:700;white-space:nowrap}.listing-price small{font-size:9px;font-weight:400}
-.activity-card{padding:14px 0;border-top:1px solid var(--line)}.activity-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.activity-card p{color:#4e5752;font-size:11px;line-height:1.6}.status{padding:6px 8px;background:#f4f1e9;color:#6d5b37;font-size:9px;text-transform:capitalize}.appointment-controls{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.appointment-controls label{display:grid;gap:5px;color:var(--muted);font-size:9px;font-weight:700}.appointment-controls button{border:0;padding:10px 12px;background:var(--green);color:#fff;font-size:10px;font-weight:700}
+.agent-panel{margin-bottom:18px;padding:22px;border:1px solid var(--line);background:#fff}.panel-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:14px}.panel-heading h2{margin:5px 0 0;font-size:18px}.appointments-intro{max-width:620px;margin:7px 0 0;color:var(--muted);font-size:11px;line-height:1.5}.appointments-count{flex:none;padding:7px 10px;border:1px solid var(--line);background:#f8f8f4;color:var(--muted);font-size:10px}.empty-state{margin:0;color:var(--muted);font-size:11px}.listing-row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:13px 0;border-top:1px solid var(--line)}.listing-row>div,.activity-heading>div{display:grid;gap:5px}.listing-row strong,.activity-heading strong{font-size:12px}.listing-row small,.activity-heading small{color:var(--muted);font-size:10px}.listing-image{width:78px;height:68px;flex:none;object-fit:cover}.listing-details{flex:1;min-width:0}.listing-title-line{display:flex;align-items:center;gap:9px}.listing-status{padding:4px 7px;background:#edf5ef;color:#246c36;font-size:8px;font-weight:700;text-transform:capitalize}.listing-status.status-sold,.listing-status.status-rented,.listing-status.status-pending_review{background:#f4f1e9;color:#6d5b37}.listing-status.status-draft{background:#eef2f6;color:#334e68}.listing-status.status-rejected{background:#fff0f0;color:#a72b2b}.listing-features{display:flex;flex-wrap:wrap;gap:9px;color:var(--muted);font-size:9px}.draft-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px}.draft-upload-label{position:relative;display:inline-flex;align-items:center;padding:6px 10px;border:1px solid var(--line);background:#fff;color:var(--green);font-size:10px;font-weight:700;cursor:pointer}.draft-upload-label.disabled{opacity:.6;cursor:wait}.draft-upload-label input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.draft-submit-btn{border:0;padding:7px 11px;background:var(--green);color:#fff;font-size:10px;font-weight:700;cursor:pointer}.draft-submit-btn:disabled{opacity:.6;cursor:wait}.listing-price{font-size:11px;font-weight:700;white-space:nowrap}.listing-price small{font-size:9px;font-weight:400}
+.activity-card{padding:14px 0;border-top:1px solid var(--line)}.activity-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.activity-card p{color:#4e5752;font-size:11px;line-height:1.6}.appointments-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.appointment-card{display:flex;flex-direction:column;gap:8px;min-width:0;padding:16px;border:1px solid var(--line);background:linear-gradient(145deg,#fff 0%,#fbfbf8 100%);box-shadow:0 2px 8px #1a332408}.appointment-card .activity-heading{align-items:flex-start}.appointment-card .activity-heading>div{min-width:0}.appointment-card .activity-heading small{line-height:1.5}.appointment-card p{margin:2px 0;color:#4e5752;font-size:11px;line-height:1.55;overflow-wrap:anywhere}.appointment-card .appointment-controls{margin-top:auto;padding-top:7px;border-top:1px solid #e8e7e0}.appointment-controls{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.appointment-controls label{display:grid;width:100%;gap:6px;color:var(--muted);font-size:9px;font-weight:700}.appointment-controls select,.appointment-controls input{width:100%;min-width:0;padding:10px 12px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:11px}.appointment-controls select:disabled{background:#f4f3ef;color:var(--muted);cursor:not-allowed}.appointment-controls button{border:0;padding:10px 12px;background:var(--green);color:#fff;font-size:10px;font-weight:700}
 .listing-form{display:grid;gap:12px}.listing-form>label,.listing-form .form-grid>label{display:grid;gap:6px;color:var(--muted);font-size:10px;font-weight:700}.listing-form input,.listing-form textarea,.listing-form select{width:100%;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:12px}.listing-form input[type=file]{padding:8px}.photo-preview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}.photo-preview{min-width:0;margin:0;border:1px solid var(--line);background:#fff}.photo-preview img{display:block;width:100%;height:90px;object-fit:cover}.photo-preview figcaption{display:grid;gap:4px;padding:7px;color:var(--muted);font-size:9px}.photo-preview figcaption>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.photo-preview figcaption small{color:#246c36}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-help{margin:0;color:var(--muted);font-size:10px;line-height:1.5}.form-error{margin:0;color:#9a342d;font-size:11px}.form-success{margin:0;color:#246c36;font-size:11px}.submit-listing{justify-self:start;border:0;padding:11px 15px;background:var(--green);color:#fff;font-size:11px;font-weight:700;cursor:pointer}.submit-listing:disabled{opacity:.6;cursor:wait}
-@media(max-width:640px){.agent-header{min-height:0;padding:12px 5%;align-items:flex-start;flex-direction:column;gap:10px}.agent-header nav{width:100%;justify-content:flex-start;gap:4px}.agent-header nav a{padding:9px 10px;font-size:14px}.agent-main{width:92%;padding:30px 0 48px}.welcome{align-items:stretch;flex-direction:column}.welcome h1{font-size:30px}.summary-grid{grid-template-columns:1fr}.agent-panel{padding:17px}.activity-heading,.listing-row{align-items:flex-start;flex-direction:column}.listing-row{gap:9px}.listing-image{width:100%;height:160px}.listing-price{padding-top:2px}.form-grid{grid-template-columns:1fr}}
+.cancel-dialog-backdrop{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:18px;background:#101a16b8}.cancel-dialog{width:min(480px,100%);padding:26px;background:#fff;box-shadow:0 18px 60px #10201835}.cancel-dialog h2{margin:8px 0;font-size:24px}.cancel-dialog>p{margin:0 0 18px;color:#59635c;font-size:12px;line-height:1.6}.cancel-dialog label{display:block;margin-bottom:6px;font-size:11px;font-weight:700}.cancel-dialog textarea{display:block;width:100%;resize:vertical;padding:11px;border:1px solid var(--line);font:inherit;font-size:12px}.cancel-dialog>small{display:block;margin-top:5px;color:var(--muted);font-size:10px;text-align:right}.cancel-dialog-error{margin:8px 0 0;color:#9a342d;font-size:11px;line-height:1.5}.cancel-dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:9px;margin-top:20px}.cancel-dialog-actions button{padding:10px 13px;font:inherit;font-size:11px;font-weight:700;cursor:pointer}.cancel-dialog-actions button:disabled{opacity:.55;cursor:not-allowed}.cancel-dialog-back{border:1px solid var(--line);background:#fff;color:var(--ink)}.cancel-dialog-confirm{border:0;background:#9c3832;color:#fff}
+@media(max-width:760px){.appointments-grid{grid-template-columns:1fr}}
+@media(max-width:640px){.agent-header{min-height:0;padding:12px 5%;align-items:flex-start;flex-direction:column;gap:10px}.agent-header nav{width:100%;justify-content:flex-start;gap:4px}.agent-header nav a{padding:9px 10px;font-size:14px}.agent-main{width:92%;padding:30px 0 48px}.welcome{align-items:stretch;flex-direction:column}.welcome h1{font-size:30px}.summary-grid{grid-template-columns:1fr}.agent-panel{padding:17px}.panel-heading{align-items:flex-start}.appointments-count{margin-top:4px}.activity-heading,.listing-row{align-items:flex-start;flex-direction:column}.listing-row{gap:9px}.listing-image{width:100%;height:160px}.listing-price{padding-top:2px}.form-grid{grid-template-columns:1fr}}
 </style>
