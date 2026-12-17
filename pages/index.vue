@@ -28,7 +28,6 @@ const api = useKayaHomesApi()
 const route = useRoute()
 const accountCode = ref('')
 const accountTwoFactorPending = ref(false)
-const accountTwoFactorRole = ref<'CONSUMER' | 'PROFESSIONAL' | 'ADMIN' | null>(null)
 const accountVerificationPending = ref(false)
 const accountVerificationCode = ref('')
 const mortgage = reactive({ price: 0, downPaymentPercent: 20, annualRate: 7, termYears: 20 })
@@ -199,10 +198,43 @@ function closeAccountDialog() {
   accountDialogOpen.value = false
   listingAccountPending.value = false
   accountTwoFactorPending.value = false
-  accountTwoFactorRole.value = null
   accountCode.value = ''
   accountVerificationPending.value = false
   accountVerificationCode.value = ''
+}
+
+const accountRoleNames: Record<AuthenticatedUser['role'], string> = {
+  CONSUMER: 'Customer',
+  PROFESSIONAL: 'Agent',
+  ADMIN: 'Admin'
+}
+
+function selectedApiRole(): AuthenticatedUser['role'] {
+  if (accountRole.value === 'agent') return 'PROFESSIONAL'
+  if (accountRole.value === 'admin') return 'ADMIN'
+  return 'CONSUMER'
+}
+
+function ensureSelectedAccountRole(role: AuthenticatedUser['role']) {
+  const expectedRole = selectedApiRole()
+  if (role === expectedRole) return
+
+  api.logout()
+  isAuthenticated.value = false
+  currentUserRole.value = null
+  throw new Error(`These credentials belong to a ${accountRoleNames[role]} account. Choose “${accountRoleNames[role]}” under Continue as and log in again.`)
+}
+
+async function getVerifiedLoginRole(): Promise<AuthenticatedUser['role']> {
+  try {
+    const response = await api.getCurrentUser()
+    const user = 'user' in response ? response.user : response
+    ensureSelectedAccountRole(user.role)
+    return user.role
+  } catch (error) {
+    if (api.hasAccessToken()) api.logout()
+    throw error
+  }
 }
 
 async function restoreAccountSession() {
@@ -247,9 +279,8 @@ async function submitAccount() {
 
     try {
       await api.verifyTwoFactor(accountCode.value.trim())
-      const role = accountTwoFactorRole.value || 'ADMIN'
+      const role = await getVerifiedLoginRole()
       accountTwoFactorPending.value = false
-      accountTwoFactorRole.value = null
       accountCode.value = ''
       if (listingAccountPending.value) {
         await continueToListing()
@@ -263,6 +294,10 @@ async function submitAccount() {
     } catch (error) {
       accountStatusKind.value = 'error'
       accountStatus.value = apiErrorMessage(error)
+      if (!api.hasAccessToken()) {
+        accountTwoFactorPending.value = false
+        accountCode.value = ''
+      }
     }
     return
   }
@@ -318,15 +353,15 @@ async function submitAccount() {
 
   try {
     const response = await api.login(accountForm.email.trim().toLowerCase(), accountForm.password)
+    if (response.user) ensureSelectedAccountRole(response.user.role)
     if (response.requiresTwoFactor || response.twoFactorToken) {
       accountTwoFactorPending.value = true
-      accountTwoFactorRole.value = response.user?.role || (accountRole.value === 'admin' ? 'ADMIN' : accountRole.value === 'agent' ? 'PROFESSIONAL' : 'CONSUMER')
       accountCode.value = ''
-      accountStatus.value = 'Your credentials are valid. Enter your admin authenticator code or backup code to continue.'
+      accountStatus.value = 'Your credentials are valid. Enter your authenticator code or backup code to continue.'
       return
     }
 
-    const role = response.user?.role || (accountRole.value === 'agent' ? 'PROFESSIONAL' : accountRole.value === 'admin' ? 'ADMIN' : 'CONSUMER')
+    const role = await getVerifiedLoginRole()
     if (listingAccountPending.value) {
       await continueToListing()
       return
