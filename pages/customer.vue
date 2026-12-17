@@ -541,7 +541,7 @@ function activityLocation(property?: { id?: number; addressLine?: string | null;
 
 <style scoped>
 .customer-page{min-height:100vh;background:#f7f6f1;color:var(--ink);font-family:var(--font-simple)}
-.customer-header{min-height:76px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 6%;border-bottom:1px solid var(--line);background:#fff}
+.customer-header{position:sticky;top:0;z-index:20;min-height:76px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 6%;border-bottom:1px solid var(--line);background:#fff}
 .brand{display:flex;align-items:center;gap:11px;color:var(--ink);font-size:15px;font-weight:700}.brand small{display:block;margin-top:3px;color:var(--muted);font-size:10px;font-weight:500;letter-spacing:2px}.brand-mark{display:grid;place-items:center;width:42px;height:42px;border:1px solid var(--green);color:var(--green)}
 .customer-header nav{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}.customer-header nav a,.customer-header nav button{padding:10px 12px;border-radius:4px;color:var(--green);font-size:14px;font-weight:700}.customer-header nav a:hover,.customer-header nav a:focus-visible,.customer-header nav button:hover,.customer-header nav button:focus-visible{background:#edf2ed;outline-color:var(--green)}.customer-header nav button{cursor:pointer}
 .customer-header nav .logout-link{border:1px solid var(--line);background:#fff}
