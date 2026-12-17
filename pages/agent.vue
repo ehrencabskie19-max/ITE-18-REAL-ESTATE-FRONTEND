@@ -36,14 +36,10 @@ const assignedAppointments = computed(() => {
   const isPending = ({ appointment }: typeof appointments[number]) =>
     appointment.status.toLowerCase() === 'pending'
     || appointment.backend_status?.trim().toUpperCase() === 'REQUESTED'
-  const isRescheduleRequested = ({ appointment }: typeof appointments[number]) =>
-    appointment.status.toLowerCase() === 'reschedule_requested'
-    || appointment.backend_status?.trim().toUpperCase() === 'DECLINED'
 
   return [
     ...appointments.filter(isPending),
-    ...appointments.filter(item => !isPending(item) && isRescheduleRequested(item)),
-    ...appointments.filter(item => !isPending(item) && !isRescheduleRequested(item))
+    ...appointments.filter(item => !isPending(item))
   ]
 })
 
@@ -717,7 +713,6 @@ onUnmounted(clearPhotoPreviews)
               </select>
             </label>
           </div>
-          <p v-if="isViewingTerminal(appointment)" class="form-help">This request is final. Ask the customer to submit a new viewing request if they still want to visit.</p>
         </article>
       </section>
     </main>
