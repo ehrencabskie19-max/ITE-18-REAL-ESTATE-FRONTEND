@@ -32,7 +32,13 @@ const assignedAppointments = computed(() => store.viewingAppointments
   .map(appointment => ({
     appointment,
     property: store.properties.find(property => property.id === appointment.property_id)
-  })))
+  }))
+  .sort((a, b) => {
+    const priority = (status: ViewingAppointmentStatus) => status === 'pending'
+      ? 0
+      : status === 'reschedule_requested' ? 1 : 2
+    return priority(a.appointment.status) - priority(b.appointment.status)
+  }))
 
 const propertyTypes = ref<BackendPropertyType[]>([])
 const listingTypes = ref<BackendListingType[]>([])
