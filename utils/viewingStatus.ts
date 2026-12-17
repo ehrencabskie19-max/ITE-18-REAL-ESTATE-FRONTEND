@@ -7,6 +7,8 @@ export type ViewingAppointmentStatus =
   | 'completed'
   | 'no_show'
 
+export type ViewingBadgeTone = 'yellow' | 'orange' | 'green' | 'gray'
+
 const BACKEND_STATUS_MAP: Record<string, ViewingAppointmentStatus> = {
   REQUESTED: 'pending',
   PENDING: 'pending',
@@ -33,9 +35,19 @@ const STATUS_SORT_RANK: Record<ViewingAppointmentStatus, number> = {
   reschedule_requested: 1,
   confirmed: 2,
   completed: 3,
-  no_show: 4,
-  declined: 5,
+  declined: 4,
+  no_show: 5,
   cancelled: 6
+}
+
+const STATUS_BADGE_TONES: Record<ViewingAppointmentStatus, ViewingBadgeTone> = {
+  pending: 'yellow',
+  reschedule_requested: 'orange',
+  confirmed: 'green',
+  completed: 'gray',
+  declined: 'gray',
+  no_show: 'gray',
+  cancelled: 'gray'
 }
 
 const ALLOWED_TRANSITIONS: Record<ViewingAppointmentStatus, ViewingAppointmentStatus[]> = {
@@ -61,6 +73,10 @@ export function viewingStatusLabel(status?: string | null): string {
   return STATUS_LABELS[normalizeViewingStatus(status)]
 }
 
+export function viewingBadgeTone(status?: string | null): ViewingBadgeTone {
+  return STATUS_BADGE_TONES[normalizeViewingStatus(status)]
+}
+
 export function allowedViewingTransitions(status: ViewingAppointmentStatus): ViewingAppointmentStatus[] {
   return ALLOWED_TRANSITIONS[status]
 }
@@ -73,6 +89,34 @@ export function viewingSortRank(status: ViewingAppointmentStatus): number {
   return STATUS_SORT_RANK[status]
 }
 
+export function parseManilaViewingTimestamp(scheduledAt?: string | null): number {
+  if (!scheduledAt) return Number.NaN
+  const trimmed = scheduledAt.trim()
+  if (!trimmed) return Number.NaN
+
+  const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)
+  const normalized = hasTimezone
+    ? trimmed
+    : `${trimmed.replace(' ', 'T')}+08:00`
+
+  return Date.parse(normalized)
+}
+
+export function hasViewingTimePassedManila(scheduledAt?: string | null, nowMs = Date.now()): boolean {
+  const scheduledMs = parseManilaViewingTimestamp(scheduledAt)
+  if (!Number.isFinite(scheduledMs)) return false
+  return scheduledMs <= nowMs
+}
+
+export function todayManilaDate(nowMs = Date.now()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date(nowMs))
+}
+
 export function compareViewingSchedule(
   a: { status: ViewingAppointmentStatus; scheduled_at?: string; id: number },
   b: { status: ViewingAppointmentStatus; scheduled_at?: string; id: number }
@@ -80,8 +124,8 @@ export function compareViewingSchedule(
   const rankDiff = viewingSortRank(a.status) - viewingSortRank(b.status)
   if (rankDiff !== 0) return rankDiff
 
-  const timeA = a.scheduled_at ? Date.parse(a.scheduled_at) : Number.NaN
-  const timeB = b.scheduled_at ? Date.parse(b.scheduled_at) : Number.NaN
+  const timeA = parseManilaViewingTimestamp(a.scheduled_at)
+  const timeB = parseManilaViewingTimestamp(b.scheduled_at)
   const validA = Number.isFinite(timeA)
   const validB = Number.isFinite(timeB)
 

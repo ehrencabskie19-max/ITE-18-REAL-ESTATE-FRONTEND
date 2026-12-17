@@ -4,9 +4,11 @@ import { useRealEstateStore, type Property, type ViewingAppointment } from '../s
 import {
   allowedViewingTransitions,
   compareViewingSchedule,
+  hasViewingTimePassedManila,
   isViewingTerminalStatus,
   normalizeBackendViewingStatus,
   normalizeViewingStatus,
+  viewingBadgeTone,
   viewingStatusLabel,
   type ViewingAppointmentStatus
 } from '../utils/viewingStatus'
@@ -30,6 +32,8 @@ const api = useKayaHomesApi()
 const liveStatus = ref('')
 const viewingError = ref('')
 const viewingActionBusy = reactive<Record<number, boolean>>({})
+const nowMs = ref(Date.now())
+let nowTimer: ReturnType<typeof setInterval> | null = null
 const cancellationAppointment = ref<ViewingAppointment | null>(null)
 const cancellationReason = ref('')
 const cancellationError = ref('')
@@ -461,16 +465,30 @@ async function submitExistingListing(propertyId: number) {
   }
 }
 
+function canCompleteViewing(appointment: ViewingAppointment) {
+  return appointment.status === 'confirmed'
+    && hasViewingTimePassedManila(appointment.scheduled_at, nowMs.value)
+}
+
 function statusOptionsFor(appointment: ViewingAppointment) {
   const current = appointment.status
   const allowed = allowedViewingTransitions(current)
   return [
     { value: current, label: viewingStatusLabel(current), disabled: true },
-    ...allowed.map(status => ({
-      value: status,
-      label: viewingStatusLabel(status),
-      disabled: false
-    }))
+    ...allowed.map((status) => {
+      if (status === 'completed' && !canCompleteViewing(appointment)) {
+        return {
+          value: status,
+          label: 'Completed — Available after the viewing',
+          disabled: true
+        }
+      }
+      return {
+        value: status,
+        label: viewingStatusLabel(status),
+        disabled: false
+      }
+    })
   ]
 }
 
@@ -490,6 +508,13 @@ async function setAppointmentStatus(appointment: ViewingAppointment, event: Even
   if (!allowedViewingTransitions(appointment.status).includes(status)) {
     select.value = appointment.status
     viewingError.value = `Cannot change viewing from ${viewingStatusLabel(appointment.status)} to ${viewingStatusLabel(status)}.`
+    await refreshReceivedViewings().catch(() => {})
+    return
+  }
+
+  if (status === 'completed' && !canCompleteViewing(appointment)) {
+    select.value = appointment.status
+    viewingError.value = 'Completed is only available after the viewing time has passed (Asia/Manila).'
     await refreshReceivedViewings().catch(() => {})
     return
   }
@@ -593,6 +618,9 @@ function logout() {
 }
 
 onMounted(async () => {
+  nowTimer = setInterval(() => {
+    nowMs.value = Date.now()
+  }, 30000)
   try {
     const [userResponse, properties, inquiries, viewings, types, listingTypeOptions, provinceOptions] = await Promise.all([
       api.getCurrentUser(),
@@ -615,7 +643,13 @@ onMounted(async () => {
   }
 })
 
-onUnmounted(clearPhotoPreviews)
+onUnmounted(() => {
+  clearPhotoPreviews()
+  if (nowTimer) {
+    clearInterval(nowTimer)
+    nowTimer = null
+  }
+})
 </script>
 
 <template>
@@ -780,8 +814,9 @@ onUnmounted(clearPhotoPreviews)
         <article v-for="{ appointment, property } in assignedAppointments" :key="appointment.id" class="appointment-card">
           <div class="activity-heading">
             <div><strong>{{ appointment.name }}</strong><small>{{ property?.title || 'Property listing' }} · {{ appointment.preferred_date }} at {{ appointment.preferred_time }}</small></div>
-            <a v-if="appointment.email" :href="emailHref(appointment.email)">{{ appointment.email }}</a>
+            <span class="viewing-badge" :class="`tone-${viewingBadgeTone(appointment.status)}`">{{ viewingStatusLabel(appointment.status) }}</span>
           </div>
+          <a v-if="appointment.email" class="appointment-email" :href="emailHref(appointment.email)">{{ appointment.email }}</a>
           <p v-if="appointment.note">{{ appointment.note }}</p>
           <div class="appointment-controls">
             <label>Status
@@ -789,6 +824,7 @@ onUnmounted(clearPhotoPreviews)
                 <option v-for="option in statusOptionsFor(appointment)" :key="option.value" :value="option.value" :disabled="option.disabled">{{ option.label }}</option>
               </select>
             </label>
+            <small v-if="appointment.status === 'confirmed' && !canCompleteViewing(appointment)" class="completion-hint">Completed: Available after the viewing</small>
           </div>
         </article>
         </div>
@@ -821,9 +857,9 @@ onUnmounted(clearPhotoPreviews)
 .welcome{display:flex;align-items:end;justify-content:space-between;gap:20px;margin-bottom:22px}.eyebrow{color:var(--green);font-size:9px;font-weight:700;letter-spacing:1.4px}.welcome h1{margin:6px 0;font-size:36px}.welcome p{margin:0;color:#59635c;font-size:12px}.appointment-controls select,.appointment-controls input{min-width:190px;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:11px}
 .summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:22px}.summary-grid article{display:grid;gap:8px;padding:16px;border:1px solid var(--line);background:#fff}.summary-grid span{color:var(--muted);font-size:10px}.summary-grid strong{font-size:22px}
 .agent-panel{margin-bottom:18px;padding:22px;border:1px solid var(--line);background:#fff}.panel-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:14px}.panel-heading h2{margin:5px 0 0;font-size:18px}.appointments-intro{max-width:620px;margin:7px 0 0;color:var(--muted);font-size:11px;line-height:1.5}.appointments-count{flex:none;padding:7px 10px;border:1px solid var(--line);background:#f8f8f4;color:var(--muted);font-size:10px}.empty-state{margin:0;color:var(--muted);font-size:11px}.listing-row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:13px 0;border-top:1px solid var(--line)}.listing-row>div,.activity-heading>div{display:grid;gap:5px}.listing-row strong,.activity-heading strong{font-size:12px}.listing-row small,.activity-heading small{color:var(--muted);font-size:10px}.listing-image{width:78px;height:68px;flex:none;object-fit:cover}.listing-details{flex:1;min-width:0}.listing-title-line{display:flex;align-items:center;gap:9px}.listing-status{padding:4px 7px;background:#edf5ef;color:#246c36;font-size:8px;font-weight:700;text-transform:capitalize}.listing-status.status-sold,.listing-status.status-rented,.listing-status.status-pending_review{background:#f4f1e9;color:#6d5b37}.listing-status.status-draft{background:#eef2f6;color:#334e68}.listing-status.status-rejected{background:#fff0f0;color:#a72b2b}.listing-features{display:flex;flex-wrap:wrap;gap:9px;color:var(--muted);font-size:9px}.draft-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px}.draft-upload-label{position:relative;display:inline-flex;align-items:center;padding:6px 10px;border:1px solid var(--line);background:#fff;color:var(--green);font-size:10px;font-weight:700;cursor:pointer}.draft-upload-label.disabled{opacity:.6;cursor:wait}.draft-upload-label input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.draft-submit-btn{border:0;padding:7px 11px;background:var(--green);color:#fff;font-size:10px;font-weight:700;cursor:pointer}.draft-submit-btn:disabled{opacity:.6;cursor:wait}.listing-price{font-size:11px;font-weight:700;white-space:nowrap}.listing-price small{font-size:9px;font-weight:400}
-.activity-card{padding:14px 0;border-top:1px solid var(--line)}.activity-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.activity-card p{color:#4e5752;font-size:11px;line-height:1.6}.appointments-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.appointment-card{display:flex;flex-direction:column;gap:8px;min-width:0;padding:16px;border:1px solid var(--line);background:linear-gradient(145deg,#fff 0%,#fbfbf8 100%);box-shadow:0 2px 8px #1a332408}.appointment-card .activity-heading{align-items:flex-start}.appointment-card .activity-heading>div{min-width:0}.appointment-card .activity-heading small{line-height:1.5}.appointment-card p{margin:2px 0;color:#4e5752;font-size:11px;line-height:1.55;overflow-wrap:anywhere}.appointment-card .appointment-controls{margin-top:auto;padding-top:7px;border-top:1px solid #e8e7e0}.appointment-controls{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.appointment-controls label{display:grid;width:100%;gap:6px;color:var(--muted);font-size:9px;font-weight:700}.appointment-controls select,.appointment-controls input{width:100%;min-width:0;padding:10px 12px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:11px}.appointment-controls select:disabled{background:#f4f3ef;color:var(--muted);cursor:not-allowed}.appointment-controls button{border:0;padding:10px 12px;background:var(--green);color:#fff;font-size:10px;font-weight:700}
+.activity-card{padding:14px 0;border-top:1px solid var(--line)}.activity-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.activity-card p{color:#4e5752;font-size:11px;line-height:1.6}.appointments-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.appointment-card{display:flex;flex-direction:column;gap:8px;min-width:0;padding:16px;border:1px solid var(--line);background:linear-gradient(145deg,#fff 0%,#fbfbf8 100%);box-shadow:0 2px 8px #1a332408}.appointment-card .activity-heading{align-items:flex-start}.appointment-card .activity-heading>div{min-width:0}.appointment-card .activity-heading small{line-height:1.5}.appointment-email{color:var(--green);font-size:11px;font-weight:700;overflow-wrap:anywhere}.viewing-badge{display:inline-flex;align-items:center;flex:none;padding:5px 9px;border:1px solid transparent;border-radius:999px;font-size:10px;font-weight:700;line-height:1.2;white-space:nowrap}.viewing-badge.tone-yellow{background:#fef7dc;border-color:#ebd38a;color:#8a6500}.viewing-badge.tone-orange{background:#fff1e2;border-color:#f2c38f;color:#b45309}.viewing-badge.tone-green{background:#eaf6ed;border-color:#b7dfc1;color:#1f6b34}.viewing-badge.tone-gray{background:#eff1f0;border-color:#d7dbd8;color:#565e59}.appointment-card p{margin:2px 0;color:#4e5752;font-size:11px;line-height:1.55;overflow-wrap:anywhere}.appointment-card .appointment-controls{margin-top:auto;padding-top:7px;border-top:1px solid #e8e7e0}.appointment-controls{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.appointment-controls label{display:grid;width:100%;gap:6px;color:var(--muted);font-size:10px;font-weight:700}.appointment-controls select,.appointment-controls input{width:100%;min-width:0;min-height:42px;padding:10px 12px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:12px}.appointment-controls select:disabled{background:#f4f3ef;color:var(--muted);cursor:not-allowed}.completion-hint{display:block;color:var(--muted);font-size:10px;line-height:1.4}.appointment-controls button{border:0;padding:10px 12px;background:var(--green);color:#fff;font-size:10px;font-weight:700}
 .listing-form{display:grid;gap:12px}.listing-form>label,.listing-form .form-grid>label{display:grid;gap:6px;color:var(--muted);font-size:10px;font-weight:700}.listing-form input,.listing-form textarea,.listing-form select{width:100%;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:12px}.listing-form input[type=file]{padding:8px}.photo-preview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}.photo-preview{min-width:0;margin:0;border:1px solid var(--line);background:#fff}.photo-preview img{display:block;width:100%;height:90px;object-fit:cover}.photo-preview figcaption{display:grid;gap:4px;padding:7px;color:var(--muted);font-size:9px}.photo-preview figcaption>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.photo-preview figcaption small{color:#246c36}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-help{margin:0;color:var(--muted);font-size:10px;line-height:1.5}.form-error{margin:0;color:#9a342d;font-size:11px}.form-success{margin:0;color:#246c36;font-size:11px}.viewing-error{margin:0 0 12px;padding:10px 12px;border:1px solid #e7b9b9;background:#fff0f0;color:#9a342d;font-size:11px;line-height:1.5}.page-error{width:min(980px,90%);margin:18px auto 0}.submit-listing{justify-self:start;border:0;padding:11px 15px;background:var(--green);color:#fff;font-size:11px;font-weight:700;cursor:pointer}.submit-listing:disabled{opacity:.6;cursor:wait}
 .cancel-dialog-backdrop{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:18px;background:#101a16b8}.cancel-dialog{width:min(480px,100%);padding:26px;background:#fff;box-shadow:0 18px 60px #10201835}.cancel-dialog h2{margin:8px 0;font-size:24px}.cancel-dialog>p{margin:0 0 18px;color:#59635c;font-size:12px;line-height:1.6}.cancel-dialog label{display:block;margin-bottom:6px;font-size:11px;font-weight:700}.cancel-dialog textarea{display:block;width:100%;resize:vertical;padding:11px;border:1px solid var(--line);font:inherit;font-size:12px}.cancel-dialog>small{display:block;margin-top:5px;color:var(--muted);font-size:10px;text-align:right}.cancel-dialog-error{margin:8px 0 0;color:#9a342d;font-size:11px;line-height:1.5}.cancel-dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:9px;margin-top:20px}.cancel-dialog-actions button{padding:10px 13px;font:inherit;font-size:11px;font-weight:700;cursor:pointer}.cancel-dialog-actions button:disabled{opacity:.55;cursor:not-allowed}.cancel-dialog-back{border:1px solid var(--line);background:#fff;color:var(--ink)}.cancel-dialog-confirm{border:0;background:#9c3832;color:#fff}
 @media(max-width:760px){.appointments-grid{grid-template-columns:1fr}}
-@media(max-width:640px){.agent-header{min-height:0;padding:12px 5%;align-items:flex-start;flex-direction:column;gap:10px}.agent-header nav{width:100%;justify-content:flex-start;gap:4px}.agent-header nav a{padding:9px 10px;font-size:14px}.agent-main{width:92%;padding:30px 0 48px}.welcome{align-items:stretch;flex-direction:column}.welcome h1{font-size:30px}.summary-grid{grid-template-columns:1fr}.agent-panel{padding:17px}.panel-heading{align-items:flex-start}.appointments-count{margin-top:4px}.activity-heading,.listing-row{align-items:flex-start;flex-direction:column}.listing-row{gap:9px}.listing-image{width:100%;height:160px}.listing-price{padding-top:2px}.form-grid{grid-template-columns:1fr}}
+@media(max-width:640px){.agent-header{min-height:0;padding:12px 5%;align-items:flex-start;flex-direction:column;gap:10px}.agent-header nav{width:100%;justify-content:flex-start;gap:4px}.agent-header nav a,.agent-header nav button{min-height:40px;padding:9px 10px;font-size:13px}.agent-main{width:92%;padding:24px 0 44px}.welcome{align-items:stretch;flex-direction:column}.welcome h1{font-size:28px}.summary-grid{grid-template-columns:1fr}.agent-panel{padding:16px}.panel-heading{flex-direction:column;align-items:flex-start;gap:8px}.appointments-count{margin-top:0}.activity-heading,.listing-row{align-items:flex-start;flex-direction:column}.appointment-card{padding:14px}.appointment-controls select{min-height:44px;font-size:14px}.cancel-dialog{padding:20px}.cancel-dialog-actions{flex-direction:column-reverse}.cancel-dialog-actions button{width:100%;min-height:44px;font-size:13px}.listing-row{gap:9px}.listing-image{width:100%;height:160px}.listing-price{padding-top:2px}.form-grid{grid-template-columns:1fr}}
 </style>
