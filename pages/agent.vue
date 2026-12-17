@@ -19,6 +19,7 @@ definePageMeta({ middleware: 'auth', requiredRole: 'PROFESSIONAL' })
 const store = useRealEstateStore()
 const api = useKayaHomesApi()
 const liveStatus = ref('')
+const viewingActionBusy = reactive<Record<number, boolean>>({})
 const agentName = ref('Agent')
 const assignedProperties = computed(() => store.properties)
 const assignedInquiries = computed(() => store.inquiries
@@ -446,8 +447,18 @@ async function submitExistingListing(propertyId: number) {
 async function setAppointmentStatus(appointment: ViewingAppointment, event: Event) {
   const select = event.target as HTMLSelectElement
   const status = select.value as ViewingAppointmentStatus
-  let action: 'confirm' | 'decline' | 'cancel'
   const backendStatus = appointment.backend_status?.trim().toUpperCase()
+  const terminalStatuses = ['CANCELLED', 'COMPLETED', 'NO_SHOW']
+
+  if (viewingActionBusy[appointment.id] || terminalStatuses.includes(backendStatus || '')) {
+    select.value = appointment.status
+    if (terminalStatuses.includes(backendStatus || '')) {
+      liveStatus.value = 'This viewing is already cancelled or completed and cannot be confirmed. Ask the customer to submit a new viewing request.'
+    }
+    return
+  }
+
+  let action: 'confirm' | 'decline' | 'cancel'
   if (status === 'confirmed' && backendStatus !== 'CONFIRMED') {
     action = 'confirm'
   } else if (status === 'reschedule_requested' && backendStatus !== 'DECLINED') {
@@ -459,15 +470,28 @@ async function setAppointmentStatus(appointment: ViewingAppointment, event: Even
     return
   }
 
+  viewingActionBusy[appointment.id] = true
+  liveStatus.value = ''
   try {
     await api.updateViewing(appointment.id, action)
     appointment.status = status
     appointment.backend_status = action === 'confirm' ? 'CONFIRMED' : action === 'cancel' ? 'CANCELLED' : 'DECLINED'
     appointment.updated_at = new Date().toISOString()
   } catch (error) {
-    liveStatus.value = apiErrorMessage(error)
+    liveStatus.value = `Could not update the viewing status: ${apiErrorMessage(error)}`
     select.value = appointment.status
+  } finally {
+    viewingActionBusy[appointment.id] = false
   }
+}
+
+function isViewingActionLocked(appointment: ViewingAppointment) {
+  return Boolean(viewingActionBusy[appointment.id]) || isViewingTerminal(appointment)
+}
+
+function isViewingTerminal(appointment: ViewingAppointment) {
+  const backendStatus = appointment.backend_status?.trim().toUpperCase()
+  return ['CANCELLED', 'COMPLETED', 'NO_SHOW'].includes(backendStatus || '')
 }
 
 function emailHref(email: string) {
@@ -670,7 +694,7 @@ onUnmounted(clearPhotoPreviews)
           <p v-if="appointment.note">{{ appointment.note }}</p>
           <div class="appointment-controls">
             <label>Status
-              <select :value="appointment.status" @change="setAppointmentStatus(appointment, $event)">
+              <select :value="appointment.status" :disabled="isViewingActionLocked(appointment)" @change="setAppointmentStatus(appointment, $event)">
                 <option value="pending" disabled>Pending</option>
                 <option value="confirmed">Confirmed</option>
                 <option value="reschedule_requested">Reschedule requested</option>
@@ -680,6 +704,7 @@ onUnmounted(clearPhotoPreviews)
               </select>
             </label>
           </div>
+          <p v-if="isViewingTerminal(appointment)" class="form-help">This request is final. Ask the customer to submit a new viewing request if they still want to visit.</p>
         </article>
       </section>
     </main>
