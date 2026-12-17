@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRealEstateStore, type Property } from '../stores/realEstate'
 import { apiErrorMessage, useKayaHomesApi, type AuthenticatedUserResponse, type BackendInquiry, type BackendViewing } from '../utils/kayaHomesApi'
+import { normalizeViewingStatus, viewingStatusLabel } from '../utils/viewingStatus'
 
 useHead({ title: 'Customer home | KayaHomes' })
 definePageMeta({ middleware: 'auth', requiredRole: 'CONSUMER' })
@@ -9,9 +10,12 @@ definePageMeta({ middleware: 'auth', requiredRole: 'CONSUMER' })
 const store = useRealEstateStore()
 const api = useKayaHomesApi()
 const liveStatus = ref('')
-const agentContactEmail = 'xayhassaikai@gmail.com'
 const myInquiries = ref<BackendInquiry[]>([])
 const myViewings = ref<BackendViewing[]>([])
+const rescheduleForms = reactive<Record<number, { date: string; time: string; note: string }>>({})
+const rescheduleBusy = reactive<Record<number, boolean>>({})
+const rescheduleErrors = reactive<Record<number, string>>({})
+const viewingSuccessMessage = ref('')
 const activityLoading = ref(true)
 const savedProperties = computed(() => store.properties.filter(property => store.isFavorite(property.id)))
 const searchQuery = ref('')
@@ -167,6 +171,61 @@ function logout() {
   return navigateTo('/')
 }
 
+function buildManilaScheduledAt(preferredDate: string, preferredTime: string) {
+  if (!preferredDate || !preferredTime) {
+    return { error: 'Choose a preferred viewing date and time.', scheduledAt: '' }
+  }
+  if (preferredDate < minAppointmentDate) {
+    return { error: 'Choose a viewing date that is today or later.', scheduledAt: '' }
+  }
+  const timeParts = preferredTime.split(':')
+  const normalizedTime = timeParts.length >= 2
+    ? `${timeParts[0]?.padStart(2, '0')}:${timeParts[1]?.padStart(2, '0')}:00`
+    : '09:00:00'
+  const scheduledDate = new Date(`${preferredDate}T${normalizedTime}+08:00`)
+  if (Number.isNaN(scheduledDate.getTime())) {
+    return { error: 'Choose a valid viewing date and time.', scheduledAt: '' }
+  }
+  return { error: '', scheduledAt: scheduledDate.toISOString() }
+}
+
+async function refreshMyViewings() {
+  const response = await api.getMineViewings({ page: 1, limit: 100 })
+  myViewings.value = Array.isArray(response?.data) ? response.data : []
+}
+
+function ensureRescheduleForm(viewingId: number) {
+  if (!rescheduleForms[viewingId]) {
+    rescheduleForms[viewingId] = { date: '', time: '', note: '' }
+  }
+  return rescheduleForms[viewingId]
+}
+
+async function submitRescheduleViewing(viewing: BackendViewing) {
+  const form = ensureRescheduleForm(viewing.id)
+  delete rescheduleErrors[viewing.id]
+  viewingSuccessMessage.value = ''
+
+  const { error, scheduledAt } = buildManilaScheduledAt(form.date, form.time)
+  if (error) {
+    rescheduleErrors[viewing.id] = error
+    return
+  }
+
+  rescheduleBusy[viewing.id] = true
+  try {
+    await api.rescheduleViewing(viewing.id, scheduledAt, form.note.trim())
+    delete rescheduleForms[viewing.id]
+    viewingSuccessMessage.value = 'Your new viewing date and time were submitted and the request is now Pending.'
+    await refreshMyViewings()
+  } catch (err) {
+    rescheduleErrors[viewing.id] = `Could not reschedule the viewing: ${apiErrorMessage(err)}`
+    await refreshMyViewings().catch(() => {})
+  } finally {
+    rescheduleBusy[viewing.id] = false
+  }
+}
+
 async function submitViewingRequest() {
   appointmentError.value = ''
   appointmentSuccess.value = ''
@@ -177,12 +236,12 @@ async function submitViewingRequest() {
     appointmentError.value = 'Enter a valid contact phone number (7–20 characters) before booking a viewing.'
     return
   }
-  if (!appointmentForm.preferred_date || !appointmentForm.preferred_time) {
-    appointmentError.value = 'Choose a preferred viewing date and time.'
-    return
-  }
-  if (appointmentForm.preferred_date < minAppointmentDate) {
-    appointmentError.value = 'Choose a viewing date that is today or later.'
+  const { error: dateError, scheduledAt } = buildManilaScheduledAt(
+    appointmentForm.preferred_date,
+    appointmentForm.preferred_time
+  )
+  if (dateError) {
+    appointmentError.value = dateError
     return
   }
 
@@ -193,21 +252,10 @@ async function submitViewingRequest() {
       accountPhone.value = phone
       profilePhone.value = phone
     }
-    const timeParts = appointmentForm.preferred_time.split(':')
-    const normalizedTime = timeParts.length >= 2
-      ? `${timeParts[0]?.padStart(2, '0')}:${timeParts[1]?.padStart(2, '0')}:00`
-      : '09:00:00'
-    const scheduledDate = new Date(`${appointmentForm.preferred_date}T${normalizedTime}+08:00`)
-    if (Number.isNaN(scheduledDate.getTime())) {
-      appointmentError.value = 'Choose a valid viewing date and time.'
-      return
-    }
-    const scheduledAt = scheduledDate.toISOString()
     await api.bookViewing(selectedProperty.value.id, scheduledAt, appointmentForm.note.trim())
     appointmentSuccess.value = 'Your viewing request has been sent to the agent.'
     try {
-      const response = await api.getMineViewings({ page: 1, limit: 100 })
-      myViewings.value = Array.isArray(response?.data) ? response.data : []
+      await refreshMyViewings()
     } catch (error) {
       liveStatus.value = `Your viewing was sent, but the list could not refresh: ${apiErrorMessage(error)}`
     }
@@ -253,19 +301,15 @@ function formatDateTime(value?: string | null) {
 }
 
 function formatStatus(status?: string | null) {
-  if (status?.trim().toUpperCase() === 'DECLINED') return 'reschedule requested'
   return (status || '').toLowerCase().replace(/_/g, ' ')
 }
 
-function rescheduleContactHref(viewing: BackendViewing) {
-  const propertyTitle = viewing.property?.title || 'property viewing'
-  const subject = `Reschedule viewing: ${propertyTitle}`
-  const body = [
-    `Hello, I would like to arrange a new date and time for my viewing of ${propertyTitle}.`,
-    `Current appointment: ${formatDateTime(viewing.scheduledAt)}`,
-    `Viewing request ID: ${viewing.id}`
-  ].join('\n')
-  return `mailto:${agentContactEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+function isRescheduleRequested(viewing: BackendViewing) {
+  return normalizeViewingStatus(viewing.status) === 'reschedule_requested'
+}
+
+function isCancelledViewing(viewing: BackendViewing) {
+  return normalizeViewingStatus(viewing.status) === 'cancelled'
 }
 
 function activityLocation(property?: { id?: number; addressLine?: string | null; barangay?: { name?: string | null } | null } | null) {
@@ -408,18 +452,40 @@ function activityLocation(property?: { id?: number; addressLine?: string | null;
           <div><span class="eyebrow">YOUR SCHEDULE</span><h2>My viewings</h2></div>
           <span class="count">{{ myViewings.length }} total</span>
         </div>
+        <p v-if="viewingSuccessMessage" class="viewing-request-message success" role="status">{{ viewingSuccessMessage }}</p>
         <p v-if="activityLoading" class="empty-state">Loading your viewing requests…</p>
         <p v-else-if="!myViewings.length" class="empty-state">You haven’t requested a viewing yet.</p>
         <article v-for="viewing in myViewings" :key="viewing.id" class="customer-activity-card">
           <div class="customer-activity-heading">
             <strong>{{ viewing.property?.title || 'Property listing' }}</strong>
-            <span class="activity-status">{{ formatStatus(viewing.status) }}</span>
+            <span class="activity-status viewing-status">{{ viewingStatusLabel(viewing.status) }}</span>
           </div>
           <small>{{ activityLocation(viewing.property) }} · {{ formatDateTime(viewing.scheduledAt) }}</small>
           <p v-if="viewing.consumerNote">{{ viewing.consumerNote }}</p>
-          <p v-if="viewing.status.trim().toUpperCase() === 'DECLINED' && !viewing.cancellationReason" class="activity-note">The agent requested a new viewing date. Please contact the agent to agree on a replacement date and time.</p>
-          <p v-if="viewing.cancellationReason" class="activity-note">Update: {{ viewing.cancellationReason }}</p>
-          <a v-if="viewing.status.trim().toUpperCase() === 'DECLINED'" class="reschedule-contact-link" :href="rescheduleContactHref(viewing)">Email the agent to arrange a new date ↗</a>
+          <p v-if="isCancelledViewing(viewing)" class="activity-note">
+            {{ viewing.cancellationReason ? `Cancellation reason: ${viewing.cancellationReason}` : 'This viewing was cancelled.' }}
+          </p>
+          <template v-else>
+            <p v-if="isRescheduleRequested(viewing) && !viewing.cancellationReason" class="activity-note">The agent requested a new viewing date. Choose a new date and time below to resend your request.</p>
+            <p v-if="viewing.cancellationReason" class="activity-note">Update: {{ viewing.cancellationReason }}</p>
+          </template>
+          <form v-if="isRescheduleRequested(viewing)" class="reschedule-form" @submit.prevent="submitRescheduleViewing(viewing)">
+            <div class="viewing-request-time">
+              <label>New preferred date
+                <input v-model="ensureRescheduleForm(viewing.id).date" type="date" :min="minAppointmentDate" required>
+              </label>
+              <label>New preferred time
+                <input v-model="ensureRescheduleForm(viewing.id).time" type="time" required>
+              </label>
+            </div>
+            <label>Note for the agent (optional)
+              <input v-model.trim="ensureRescheduleForm(viewing.id).note" type="text" maxlength="500" placeholder="Optional message">
+            </label>
+            <p v-if="rescheduleErrors[viewing.id]" class="viewing-request-message error" role="alert">{{ rescheduleErrors[viewing.id] }}</p>
+            <button type="submit" class="viewing-submit" :disabled="rescheduleBusy[viewing.id]">
+              {{ rescheduleBusy[viewing.id] ? 'Rescheduling…' : 'Submit new date & time' }}
+            </button>
+          </form>
         </article>
       </section>
 
@@ -550,7 +616,7 @@ function activityLocation(property?: { id?: number; addressLine?: string | null;
 .welcome-actions{display:flex;align-items:center;flex-wrap:wrap;gap:14px}.agent-application-link{display:inline-block;margin-top:8px;color:var(--green);font-size:10px;font-weight:700;text-decoration:underline;text-underline-offset:3px}.agent-application-note{display:block;margin-top:9px;color:var(--muted);font-size:9px;line-height:1.5}
 .customer-panel{margin-bottom:18px;padding:22px;border:1px solid var(--line);background:#fff}.section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}.section-heading h2{margin:5px 0 0;font-size:18px}.count{color:var(--muted);font-size:10px}.empty-state{margin:0;color:var(--muted);font-size:11px;line-height:1.6}
 .contact-phone-form{display:flex;flex-wrap:wrap;align-items:end;gap:10px}.contact-phone-form label{display:grid;flex:1;min-width:220px;gap:6px;color:var(--ink);font-size:10px;font-weight:700}.contact-phone-form input{width:100%;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:11px}.contact-phone-form button{border:0;padding:11px 16px;background:var(--green);color:#fff;font-size:10px;font-weight:700;cursor:pointer}.contact-phone-form button:disabled{opacity:.6;cursor:wait}.contact-panel .viewing-request-message{margin:10px 0 0;font-size:10px}
-.customer-activity-card{padding:13px 0;border-top:1px solid var(--line)}.customer-activity-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.customer-activity-heading strong{font-size:12px}.customer-activity-card>small{display:block;margin-top:5px;color:var(--muted);font-size:10px}.customer-activity-card p{margin:9px 0 0;color:#4e5752;font-size:11px;line-height:1.5}.customer-activity-card .activity-note{color:#8a6223}.reschedule-contact-link{display:inline-block;margin-top:9px;color:var(--green);font-size:11px;font-weight:700;text-decoration:underline;text-underline-offset:3px}.activity-status{padding:5px 8px;background:#f4f1e9;color:#6d5b37;font-size:9px;text-transform:capitalize}
+.customer-activity-card{padding:13px 0;border-top:1px solid var(--line)}.customer-activity-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.customer-activity-heading strong{font-size:12px}.customer-activity-card>small{display:block;margin-top:5px;color:var(--muted);font-size:10px}.customer-activity-card p{margin:9px 0 0;color:#4e5752;font-size:11px;line-height:1.5}.customer-activity-card .activity-note{color:#8a6223}.reschedule-form{display:grid;gap:8px;margin-top:12px;padding:12px;border:1px solid var(--line);background:#fbfbf8}.reschedule-form label{display:grid;gap:5px;color:var(--ink);font-size:9px;font-weight:700}.reschedule-form input{width:100%;min-width:0;padding:9px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:10px}.reschedule-form .viewing-submit{justify-self:start}.activity-status{padding:5px 8px;background:#f4f1e9;color:#6d5b37;font-size:9px;text-transform:capitalize}.activity-status.viewing-status{text-transform:none}
 .property-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.property-card{overflow:hidden;border:1px solid var(--line)}.property-card>img{display:block;width:100%;height:160px;object-fit:cover}.property-info{padding:14px}.property-info h3{margin:7px 0;font-size:14px}.property-info p{color:var(--muted);font-size:10px}.property-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}.property-actions strong{font-size:11px}.property-actions button{border:1px solid var(--line);background:#fff;padding:7px 9px;color:var(--green);font-size:9px}
 .finance-intro{max-width:680px;margin:-5px 0 18px;color:#59635c;font-size:11px;line-height:1.6}.finance-tool{display:grid;grid-template-columns:1.4fr 1fr;border:1px solid var(--line)}.finance-inputs{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:18px}.finance-inputs label{display:grid;gap:6px;color:var(--ink);font-size:10px;font-weight:700}.finance-inputs label small{color:var(--muted);font-size:9px;font-weight:400}.finance-inputs input{width:100%;min-width:0;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:11px}.payment-ratio{grid-column:1/-1}.finance-result{display:flex;flex-direction:column;justify-content:center;padding:20px;background:var(--green);color:#fff}.finance-result>span{color:#d7e2d8;font-size:10px}.finance-result>strong{margin:8px 0 16px;font-size:25px}.finance-result dl{margin:0}.finance-result dl div{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid #ffffff35;font-size:9px}.finance-result dt{color:#d7e2d8}.finance-result dd{margin:0;font-weight:700;text-align:right}.finance-result>small{margin-top:14px;color:#d7e2d8;font-size:9px;line-height:1.5}.affordable-listings{margin-top:20px}.affordable-heading{display:flex;justify-content:space-between;gap:10px;margin-bottom:8px;font-size:11px}.affordable-heading span{color:var(--muted);font-size:9px}.affordable-listing{display:flex;align-items:center;gap:10px;padding:9px;border:1px solid var(--line);margin-top:7px}.affordable-listing img{width:58px;height:52px;object-fit:cover}.affordable-listing-info{display:grid;flex:1;gap:4px;min-width:0}.affordable-listing-info strong{font-size:10px}.affordable-listing-info small{color:var(--muted);font-size:9px}.affordable-listing>button{padding:8px 10px;border:1px solid var(--line);background:#fff;color:var(--green);font-size:9px;font-weight:700}
 .browse-filters{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:10px;margin-bottom:16px}.browse-filters label{display:grid;gap:6px;color:var(--muted);font-size:9px;font-weight:700}.browse-filters input,.browse-filters select{width:100%;min-width:0;padding:10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:10px}.browse-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.browse-card{overflow:hidden;border:1px solid var(--line)}.browse-image{position:relative;height:180px;background:#edf2ed}.browse-image img{display:block;width:100%;height:100%;object-fit:cover}.listing-badge{position:absolute;top:11px;left:11px;padding:7px 9px;background:#fff;color:var(--green);font-size:8px;font-weight:700;letter-spacing:1px}.favorite-button{position:absolute;top:10px;right:10px;display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:50%;background:#fff;color:var(--green);font-size:19px}.favorite-button.active{color:#b94d4d}.browse-info{padding:14px}.browse-price{color:var(--green);font-size:14px}.browse-price small{font-size:9px;font-weight:400}.browse-info h3{margin:8px 0 4px;font-size:13px}.browse-location{margin:0;color:var(--muted);font-size:10px}.browse-description{min-height:45px;margin:10px 0;color:#59635c;font-size:10px;line-height:1.5}.browse-meta{display:flex;flex-wrap:wrap;gap:8px;padding:10px 0;border-top:1px solid var(--line);color:var(--muted);font-size:9px;text-transform:capitalize}.browse-link{display:inline-block;margin-top:8px;padding:0;border:0;background:transparent;color:var(--green);font-size:9px;font-weight:700}

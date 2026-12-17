@@ -424,10 +424,17 @@ export function useKayaHomesApi() {
         authenticated: true
       })
     },
-    updateViewing(viewingId: number, action: 'confirm' | 'decline' | 'complete' | 'no-show' | 'cancel', reason = '') {
+    updateViewing(viewingId: number, action: 'confirm' | 'request-reschedule' | 'complete' | 'no-show' | 'cancel', reason = '') {
       return request<unknown>(`/viewings/${viewingId}/${action}`, {
         method: 'POST',
         ...(reason ? { body: { reason } } : {}),
+        authenticated: true
+      })
+    },
+    rescheduleViewing(viewingId: number, scheduledAt: string, note = '') {
+      return request<unknown>(`/viewings/${viewingId}/reschedule`, {
+        method: 'POST',
+        body: { scheduledAt, ...(note ? { note } : {}) },
         authenticated: true
       })
     },
