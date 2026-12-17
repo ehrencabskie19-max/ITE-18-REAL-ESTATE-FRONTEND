@@ -9,6 +9,9 @@ export type BackendProperty = {
   title: string
   description: string
   price: number | string
+  downPayment?: number | string | null
+  annualInterestRate?: number | string | null
+  loanTermYears?: number | null
   floorArea: number | string | null
   lotArea: number | string | null
   bedrooms: number | null
@@ -85,6 +88,9 @@ export type CreatePropertyInput = {
   title: string
   description: string
   price: string
+  downPayment?: string
+  annualInterestRate?: string
+  loanTermYears?: number
   propertyTypeId: number
   listingTypeId: number
   barangayId: number
@@ -345,6 +351,13 @@ export function useKayaHomesApi() {
         authenticated: true
       })
     },
+    updateProperty(propertyId: number, input: Partial<CreatePropertyInput>) {
+      return request<BackendProperty>(`/properties/${propertyId}`, {
+        method: 'PATCH',
+        body: input,
+        authenticated: true
+      })
+    },
     uploadPropertyImage(propertyId: number, file: File) {
       const body = new FormData()
       body.append('file', file)
@@ -424,7 +437,7 @@ export function useKayaHomesApi() {
         authenticated: true
       })
     },
-    updateViewing(viewingId: number, action: 'confirm' | 'request-reschedule' | 'complete' | 'no-show' | 'cancel', reason = '') {
+    updateViewing(viewingId: number, action: 'confirm' | 'request-reschedule' | 'decline' | 'complete' | 'no-show' | 'cancel', reason = '') {
       return request<unknown>(`/viewings/${viewingId}/${action}`, {
         method: 'POST',
         ...(reason ? { body: { reason } } : {}),

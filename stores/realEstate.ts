@@ -12,6 +12,9 @@ export type Property = {
   listing_type: 'sale' | 'rent'
   property_type: 'house' | 'condo' | 'apartment' | 'lot'
   price: number
+  down_payment: number | null
+  annual_interest_rate: number | null
+  loan_term_years: number | null
   floor_area: number
   lot_area: number
   bedrooms: number
@@ -204,6 +207,9 @@ export const useRealEstateStore = defineStore('realEstate', {
         listing_type: item.typeAndStatus.listingType.code.toLowerCase() as 'sale' | 'rent',
         property_type: item.propertyType.code.toLowerCase() as 'house' | 'condo' | 'apartment' | 'lot',
         price: Number(item.price),
+        down_payment: item.downPayment != null ? Number(item.downPayment) : null,
+        annual_interest_rate: item.annualInterestRate != null ? Number(item.annualInterestRate) : null,
+        loan_term_years: item.loanTermYears != null ? Number(item.loanTermYears) : null,
         floor_area: Number(item.floorArea || 0),
         lot_area: Number(item.lotArea || 0),
         bedrooms: item.bedrooms || 0,

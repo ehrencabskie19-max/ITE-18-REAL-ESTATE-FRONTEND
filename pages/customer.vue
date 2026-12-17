@@ -9,6 +9,7 @@ import {
   viewingBadgeTone,
   viewingStatusLabel
 } from '../utils/viewingStatus'
+import { calculateMonthlyMortgage, resolveListingFinancing } from '../utils/mortgage'
 
 useHead({ title: 'Customer home | KayaHomes' })
 definePageMeta({ middleware: 'auth', requiredRole: 'CONSUMER' })
@@ -62,13 +63,20 @@ function compareBackendViewing(a: BackendViewing, b: BackendViewing) {
 }
 
 const activeCustomerViewings = computed(() => myViewings.value
-  .filter(viewing => !isCancelledViewing(viewing))
+  .filter(viewing => !isClosedViewing(viewing))
   .slice()
   .sort(compareBackendViewing))
-const cancelledCustomerViewings = computed(() => myViewings.value
-  .filter(isCancelledViewing)
+const closedCustomerViewings = computed(() => myViewings.value
+  .filter(isClosedViewing)
   .slice()
   .sort(compareBackendViewing))
+const closedViewingsHeading = computed(() => {
+  const hasCancelled = closedCustomerViewings.value.some(viewing => normalizeViewingStatus(viewing.status) === 'cancelled')
+  const hasDeclined = closedCustomerViewings.value.some(viewing => normalizeViewingStatus(viewing.status) === 'declined')
+  if (hasCancelled && hasDeclined) return 'Cancelled & declined'
+  if (hasDeclined) return 'Declined'
+  return 'Cancelled'
+})
 const affordability = computed(() => {
   const nonNegative = (value: number) => Number.isFinite(value) ? Math.max(0, value) : 0
   const income = nonNegative(finance.value.grossMonthlyIncome) + nonNegative(finance.value.coBorrowerIncome)
@@ -91,20 +99,15 @@ const affordability = computed(() => {
 })
 const selectedPropertyPayment = computed(() => {
   const property = selectedProperty.value
-  if (!property) return null
+  if (!property || property.listing_type !== 'sale') return null
 
-  const nonNegative = (value: number) => Number.isFinite(value) ? Math.max(0, value) : 0
-  const annualInterestRate = Math.min(30, nonNegative(finance.value.annualInterestRate))
-  const loanTermYears = Math.min(40, Math.max(1, nonNegative(finance.value.loanTermYears) || 20))
-  const downPayment = nonNegative(finance.value.downPayment)
-  const loanAmount = Math.max(0, property.price - downPayment)
-  const months = loanTermYears * 12
-  const monthlyRate = annualInterestRate / 100 / 12
-  const monthlyPayment = monthlyRate
-    ? loanAmount * monthlyRate / (1 - Math.pow(1 + monthlyRate, -months))
-    : loanAmount / months
-
-  return { loanAmount, monthlyPayment }
+  const financing = resolveListingFinancing(property)
+  return calculateMonthlyMortgage(
+    property.price,
+    financing.downPayment,
+    financing.annualInterestRate,
+    financing.loanTermYears
+  )
 })
 const affordableSaleListings = computed(() => store.availableProperties
   .filter(property => property.listing_type === 'sale' && property.price <= affordability.value.affordablePropertyPrice)
@@ -329,8 +332,19 @@ function isRescheduleRequested(viewing: BackendViewing) {
   return normalizeViewingStatus(viewing.status) === 'reschedule_requested'
 }
 
-function isCancelledViewing(viewing: BackendViewing) {
-  return normalizeViewingStatus(viewing.status) === 'cancelled'
+function isClosedViewing(viewing: BackendViewing) {
+  const normalized = normalizeViewingStatus(viewing.status)
+  return normalized === 'cancelled' || normalized === 'declined'
+}
+
+function closedViewingReasonText(viewing: BackendViewing) {
+  const isDeclined = normalizeViewingStatus(viewing.status) === 'declined'
+  if (viewing.cancellationReason) {
+    return isDeclined
+      ? `Decline reason: ${viewing.cancellationReason}`
+      : `Cancellation reason: ${viewing.cancellationReason}`
+  }
+  return isDeclined ? 'This viewing was declined.' : 'This viewing was cancelled.'
 }
 
 function activityLocation(property?: { id?: number; addressLine?: string | null; barangay?: { name?: string | null } | null } | null) {
@@ -505,18 +519,16 @@ function activityLocation(property?: { id?: number; addressLine?: string | null;
             </form>
           </article>
 
-          <div v-if="cancelledCustomerViewings.length" class="cancelled-viewings-group">
-            <h3 class="cancelled-heading">Cancelled</h3>
-            <article v-for="viewing in cancelledCustomerViewings" :key="viewing.id" class="customer-activity-card cancelled-card">
+          <div v-if="closedCustomerViewings.length" class="cancelled-viewings-group">
+            <h3 class="cancelled-heading">{{ closedViewingsHeading }}</h3>
+            <article v-for="viewing in closedCustomerViewings" :key="viewing.id" class="customer-activity-card cancelled-card">
               <div class="customer-activity-heading">
                 <strong>{{ viewing.property?.title || 'Property listing' }}</strong>
                 <span class="activity-status viewing-status" :class="`tone-${viewingBadgeTone(viewing.status)}`">{{ viewingStatusLabel(viewing.status) }}</span>
               </div>
               <small>{{ activityLocation(viewing.property) }} · {{ formatDateTime(viewing.scheduledAt) }}</small>
               <p v-if="viewing.consumerNote">{{ viewing.consumerNote }}</p>
-              <p class="activity-note">
-                {{ viewing.cancellationReason ? `Cancellation reason: ${viewing.cancellationReason}` : 'This viewing was cancelled.' }}
-              </p>
+              <p class="activity-note">{{ closedViewingReasonText(viewing) }}</p>
             </article>
           </div>
         </template>
@@ -586,7 +598,7 @@ function activityLocation(property?: { id?: number; addressLine?: string | null;
       </section>
     </main>
 
-    <div v-if="selectedProperty && selectedPropertyPayment" class="customer-modal-backdrop" @click.self="selectedProperty = null">
+    <div v-if="selectedProperty" class="customer-modal-backdrop" @click.self="selectedProperty = null">
       <section class="customer-property-modal" role="dialog" aria-modal="true" aria-labelledby="customer-property-title">
         <button class="customer-modal-close" type="button" aria-label="Close property details" @click="selectedProperty = null">×</button>
         <img v-if="propertyImage(selectedProperty)" class="customer-modal-image" :src="propertyImage(selectedProperty)" :alt="selectedProperty.title">
@@ -599,24 +611,20 @@ function activityLocation(property?: { id?: number; addressLine?: string | null;
             <span>Asking price</span>
             <strong>{{ formatPrice(selectedProperty.price) }}<small v-if="selectedProperty.listing_type === 'rent'"> / month</small></strong>
           </div>
-          <div v-if="selectedProperty.listing_type === 'sale'" class="customer-payment-estimate">
-            <span>Estimated monthly mortgage payment</span>
-            <strong>{{ formatPrice(selectedPropertyPayment.monthlyPayment) }}<small> / month</small></strong>
-            <dl>
-              <div><dt>Estimated loan amount</dt><dd>{{ formatPrice(selectedPropertyPayment.loanAmount) }}</dd></div>
-              <div><dt>Your maximum estimated payment</dt><dd>{{ formatPrice(affordability.maximumMonthlyPayment) }}</dd></div>
-              <div><dt>Assumptions</dt><dd>{{ formatPrice(finance.downPayment) }} down · {{ finance.annualInterestRate }}% · {{ finance.loanTermYears }} years</dd></div>
-            </dl>
-          </div>
-          <div v-else class="customer-payment-estimate">
-            <span>Monthly rent</span>
-            <strong>{{ formatPrice(selectedProperty.price) }}<small> / month</small></strong>
-          </div>
-          <small class="customer-modal-note">
-            {{ selectedProperty.listing_type === 'sale'
-              ? 'Illustrative principal-and-interest estimate only. Actual loan terms, taxes, insurance, and fees may differ.'
-              : 'Rental price shown; mortgage estimates apply to sale listings only.' }}
-          </small>
+          <template v-if="selectedProperty.listing_type === 'sale' && selectedPropertyPayment">
+            <div class="customer-payment-estimate">
+              <span>Estimated monthly mortgage payment</span>
+              <strong>{{ formatPrice(selectedPropertyPayment.monthlyPayment) }}<small> / month</small></strong>
+              <dl>
+                <div><dt>Estimated loan amount</dt><dd>{{ formatPrice(selectedPropertyPayment.loanAmount) }}</dd></div>
+                <div><dt>Your maximum estimated payment</dt><dd>{{ formatPrice(affordability.maximumMonthlyPayment) }}</dd></div>
+                <div><dt>Assumptions</dt><dd>{{ formatPrice(selectedPropertyPayment.downPayment) }} down · {{ selectedPropertyPayment.annualInterestRate }}% · {{ selectedPropertyPayment.loanTermYears }} years</dd></div>
+              </dl>
+            </div>
+            <small class="customer-modal-note">
+              Illustrative principal-and-interest estimate only. Actual loan terms, taxes, insurance, and fees may differ.
+            </small>
+          </template>
           <form class="viewing-request-form" @submit.prevent="submitViewingRequest">
             <h3>Request a viewing</h3>
             <p>Your request will use the contact details on your KayaHomes account.</p>

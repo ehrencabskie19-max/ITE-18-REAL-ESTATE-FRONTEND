@@ -2,6 +2,12 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRealEstateStore, type Property } from '../stores/realEstate'
 import { apiErrorMessage, useKayaHomesApi, type AuthenticatedUser } from '../utils/kayaHomesApi'
+import {
+  DEFAULT_ANNUAL_INTEREST_RATE,
+  DEFAULT_LOAN_TERM_YEARS,
+  calculateMonthlyMortgage,
+  resolveListingFinancing
+} from '../utils/mortgage'
 
 const store = useRealEstateStore()
 const selected = ref<Property | null>(null)
@@ -30,17 +36,19 @@ const accountCode = ref('')
 const accountTwoFactorPending = ref(false)
 const accountVerificationPending = ref(false)
 const accountVerificationCode = ref('')
-const mortgage = reactive({ price: 0, downPaymentPercent: 20, annualRate: 7, termYears: 20 })
-const mortgageLoan = computed(() => Math.max(0, mortgage.price * (1 - mortgage.downPaymentPercent / 100)))
-const mortgagePayment = computed(() => {
-  const months = mortgage.termYears * 12
-  const monthlyRate = mortgage.annualRate / 100 / 12
-  if (!months) return 0
-  return monthlyRate
-    ? mortgageLoan.value * monthlyRate / (1 - Math.pow(1 + monthlyRate, -months))
-    : mortgageLoan.value / months
+const mortgage = reactive({
+  price: 0,
+  downPaymentPercent: 20,
+  annualRate: DEFAULT_ANNUAL_INTEREST_RATE,
+  termYears: DEFAULT_LOAN_TERM_YEARS
 })
-const mortgageInterest = computed(() => Math.max(0, mortgagePayment.value * mortgage.termYears * 12 - mortgageLoan.value))
+const mortgageCalculation = computed(() => {
+  const downPayment = Math.max(0, mortgage.price * (mortgage.downPaymentPercent / 100))
+  return calculateMonthlyMortgage(mortgage.price, downPayment, mortgage.annualRate, mortgage.termYears)
+})
+const mortgageLoan = computed(() => mortgageCalculation.value.loanAmount)
+const mortgagePayment = computed(() => mortgageCalculation.value.monthlyPayment)
+const mortgageInterest = computed(() => mortgageCalculation.value.totalInterest)
 const accountDestination = computed(() => currentUserRole.value === 'ADMIN'
   ? '/dashboard'
   : currentUserRole.value === 'PROFESSIONAL'
@@ -411,7 +419,13 @@ async function resendAccountVerificationCode() {
 }
 
 function estimateMortgage(property: Property) {
+  const financing = resolveListingFinancing(property)
   mortgage.price = property.price
+  mortgage.downPaymentPercent = property.price > 0
+    ? Math.min(80, Math.max(0, Math.round((financing.downPayment / property.price) * 100)))
+    : 20
+  mortgage.annualRate = financing.annualInterestRate
+  mortgage.termYears = financing.loanTermYears
   document.getElementById('mortgage')?.scrollIntoView({ behavior: 'smooth' })
 }
 

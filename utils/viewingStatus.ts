@@ -35,8 +35,8 @@ const STATUS_SORT_RANK: Record<ViewingAppointmentStatus, number> = {
   reschedule_requested: 1,
   confirmed: 2,
   completed: 3,
-  declined: 4,
-  no_show: 5,
+  no_show: 4,
+  declined: 5,
   cancelled: 6
 }
 
@@ -51,7 +51,7 @@ const STATUS_BADGE_TONES: Record<ViewingAppointmentStatus, ViewingBadgeTone> = {
 }
 
 const ALLOWED_TRANSITIONS: Record<ViewingAppointmentStatus, ViewingAppointmentStatus[]> = {
-  pending: ['confirmed', 'reschedule_requested', 'cancelled'],
+  pending: ['confirmed', 'reschedule_requested', 'declined'],
   reschedule_requested: ['cancelled'],
   confirmed: ['completed', 'no_show', 'cancelled'],
   declined: [],
