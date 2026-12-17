@@ -28,17 +28,24 @@ const assignedInquiries = computed(() => store.inquiries
     property: store.properties.find(property => property.id === inquiry.property_id),
     customer: store.users.find(user => user.id === inquiry.user_id)
   })))
-const assignedAppointments = computed(() => store.viewingAppointments
-  .map(appointment => ({
+const assignedAppointments = computed(() => {
+  const appointments = store.viewingAppointments.map(appointment => ({
     appointment,
     property: store.properties.find(property => property.id === appointment.property_id)
   }))
-  .sort((a, b) => {
-    const priority = (status: ViewingAppointmentStatus) => status === 'pending'
-      ? 0
-      : status === 'reschedule_requested' ? 1 : 2
-    return priority(a.appointment.status) - priority(b.appointment.status)
-  }))
+  const isPending = ({ appointment }: typeof appointments[number]) =>
+    appointment.status.toLowerCase() === 'pending'
+    || appointment.backend_status?.trim().toUpperCase() === 'REQUESTED'
+  const isRescheduleRequested = ({ appointment }: typeof appointments[number]) =>
+    appointment.status.toLowerCase() === 'reschedule_requested'
+    || appointment.backend_status?.trim().toUpperCase() === 'DECLINED'
+
+  return [
+    ...appointments.filter(isPending),
+    ...appointments.filter(item => !isPending(item) && isRescheduleRequested(item)),
+    ...appointments.filter(item => !isPending(item) && !isRescheduleRequested(item))
+  ]
+})
 
 const propertyTypes = ref<BackendPropertyType[]>([])
 const listingTypes = ref<BackendListingType[]>([])
