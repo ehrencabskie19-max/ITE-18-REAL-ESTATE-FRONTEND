@@ -161,9 +161,10 @@ function mapViewing(viewing: BackendViewing): ViewingAppointment {
     CONFIRMED: 'confirmed',
     DECLINED: 'reschedule_requested',
     CANCELLED: 'cancelled',
-    COMPLETED: 'confirmed',
-    NO_SHOW: 'cancelled'
+    COMPLETED: 'completed',
+    NO_SHOW: 'no_show'
   }
+  const backendStatus = viewing.status.trim().toUpperCase()
   const scheduledAt = new Date(viewing.scheduledAt)
   const validDate = !Number.isNaN(scheduledAt.getTime())
   const date = validDate
@@ -192,8 +193,8 @@ function mapViewing(viewing: BackendViewing): ViewingAppointment {
     preferred_date: date,
     preferred_time: time,
     note: viewing.consumerNote || '',
-    status: statusMap[viewing.status] || 'pending',
-    backend_status: viewing.status,
+    status: statusMap[backendStatus] || 'pending',
+    backend_status: backendStatus,
     created_at: viewing.createdAt,
     updated_at: viewing.updatedAt || viewing.cancelledAt || viewing.confirmedAt || viewing.createdAt
   }
@@ -446,15 +447,15 @@ async function setAppointmentStatus(appointment: ViewingAppointment, event: Even
   const select = event.target as HTMLSelectElement
   const status = select.value as ViewingAppointmentStatus
   let action: 'confirm' | 'decline' | 'cancel'
-  if (status === 'confirmed' && appointment.backend_status !== 'CONFIRMED') {
+  const backendStatus = appointment.backend_status?.trim().toUpperCase()
+  if (status === 'confirmed' && backendStatus !== 'CONFIRMED') {
     action = 'confirm'
-  } else if (status === 'reschedule_requested' && appointment.backend_status !== 'DECLINED') {
+  } else if (status === 'reschedule_requested' && backendStatus !== 'DECLINED') {
     action = 'decline'
-  } else if (status === 'cancelled'
-    && appointment.backend_status !== 'CANCELLED'
-    && appointment.backend_status !== 'DECLINED') {
-    action = appointment.backend_status === 'CONFIRMED' ? 'cancel' : 'decline'
+  } else if (status === 'cancelled' && backendStatus !== 'CANCELLED') {
+    action = 'cancel'
   } else {
+    select.value = appointment.status
     return
   }
 
@@ -674,6 +675,8 @@ onUnmounted(clearPhotoPreviews)
                 <option value="confirmed">Confirmed</option>
                 <option value="reschedule_requested">Reschedule requested</option>
                 <option value="cancelled">Cancelled</option>
+                <option value="completed" disabled>Completed</option>
+                <option value="no_show" disabled>No show</option>
               </select>
             </label>
           </div>

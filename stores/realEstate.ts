@@ -30,7 +30,7 @@ type User = { id: number; name: string; email: string; phone_number: string; rol
 type ProfessionalProfile = { id: number; user_id: number; license_number: string; agency_name: string; phone: string; verification_status: 'pending' | 'verified' | 'rejected'; created_at: string; updated_at: string }
 type PropertyImage = { id: number; property_id: number; image_url: string; display_order: number; created_at: string }
 type Inquiry = { id: number; property_id: number; user_id: number; professional_id: number; message: string; inquiry_status: 'new' | 'contacted' | 'closed'; created_at: string; updated_at: string }
-export type ViewingAppointmentStatus = 'pending' | 'confirmed' | 'reschedule_requested' | 'cancelled'
+export type ViewingAppointmentStatus = 'pending' | 'confirmed' | 'reschedule_requested' | 'cancelled' | 'completed' | 'no_show'
 export type ViewingAppointment = {
   id: number
   property_id: number
